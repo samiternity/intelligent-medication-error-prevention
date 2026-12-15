@@ -31,13 +31,24 @@ from src.inference import (  # noqa: E402
 
 ARTIFACTS_DIR = REPO_ROOT / "artifacts"
 
-# High-contrast clinical palette (>= 4.5:1 contrast with white text on badges/markers)
-COLOR_MAJOR = "#B91C1C"
-COLOR_MODERATE = "#B45309"
-COLOR_MINOR = "#1D4ED8"
-COLOR_SAFE = "#047857"
-COLOR_NEUTRAL = "#475569"
-LIGHT_TEXT_COLOR = "#0F172A"
+# Refined clinical palette aligned with .streamlit/config.toml
+COLOR_MAJOR = "#DC2626"
+COLOR_MODERATE = "#D97706"
+COLOR_MINOR = "#2563EB"
+COLOR_SAFE = "#0F766E"
+COLOR_NEUTRAL = "#64748B"
+
+PLOTLY_CHART_CONFIG: dict[str, Any] = {"displayModeBar": False}
+
+MODEL_DISPLAY_LABELS: dict[str, str] = {
+    "DrugDegreeBaseline": "Degree",
+    "LogisticRegression": "LogReg",
+    "RandomForest": "RF",
+    "XGBoost": "XGBoost",
+    "SiameseGIN": "GIN",
+    "SiameseGATv2": "GATv2",
+    "HybridEnsemble": "Hybrid",
+}
 
 DISCLAIMER_TEXT = (
     "Academic Research Prototype Only — Not a Certified Medical Device. "
@@ -68,103 +79,6 @@ SCENARIO_SPECS: dict[str, tuple[str, str]] = {
         "All 10 unordered pairs, guardrails, swaps, and XAI within 2.0 s CPU.",
     ),
 }
-
-LIGHT_THEME_OVERRIDE_HTML = """
-<style>
-  :root,
-  .stApp,
-  [data-testid="stAppViewContainer"],
-  [data-testid="stHeader"] {
-    color-scheme: light !important;
-    --primary-color: #1D4ED8;
-    --background-color: #FFFFFF;
-    --secondary-background-color: #F4F6F9;
-    --text-color: #0F172A;
-    background-color: #FFFFFF !important;
-    color: #0F172A !important;
-  }
-  [data-testid="stSidebar"],
-  [data-testid="stSidebar"] > div:first-child {
-    color-scheme: light !important;
-    background-color: #F8FAFC !important;
-    color: #0F172A !important;
-    border-color: #CBD5E1 !important;
-  }
-  .stApp h1,
-  .stApp h2,
-  .stApp h3,
-  .stApp h4,
-  .stApp p,
-  .stApp label,
-  .stApp [data-testid="stMetricValue"],
-  .stApp [data-testid="stMetricLabel"] {
-    color: #0F172A;
-  }
-  .stApp [data-testid="stCaptionContainer"] p {
-    color: #475569;
-  }
-  .stApp [data-testid="stVerticalBlockBorderWrapper"],
-  .stApp [data-testid="stMetric"] {
-    border-color: #CBD5E1 !important;
-  }
-  .stApp button[data-testid^="stBaseButton-"],
-  .stApp button[kind="pills"],
-  .stApp button[kind="segmented_control"],
-  .stApp [data-testid="stPopoverButton"],
-  .stApp [data-testid="stExpander"] summary {
-    background-color: #F8FAFC !important;
-    color: #0F172A !important;
-    border-color: #CBD5E1 !important;
-  }
-  .stApp button[data-testid="stBaseButton-pillsActive"],
-  .stApp button[data-testid="stBaseButton-segmented_controlActive"],
-  .stApp button[kind="pillsActive"],
-  .stApp button[kind="segmented_controlActive"],
-  .stApp button[data-testid="stBaseButton-primary"] {
-    background-color: #EFF6FF !important;
-    color: #1D4ED8 !important;
-    border-color: #1D4ED8 !important;
-  }
-  .stApp [data-baseweb="select"],
-  .stApp [data-baseweb="select"] > div,
-  .stApp [data-baseweb="select"] > div > div,
-  .stApp [data-baseweb="base-input"],
-  .stApp [data-baseweb="input"],
-  .stApp [data-baseweb="input"] input {
-    background-color: #FFFFFF !important;
-    color: #0F172A !important;
-    border-color: #CBD5E1 !important;
-  }
-  .stApp [data-baseweb="tag"] {
-    background-color: #1D4ED8 !important;
-    color: #FFFFFF !important;
-  }
-  .stApp [data-baseweb="tag"] span,
-  .stApp [data-baseweb="tag"] svg {
-    color: #FFFFFF !important;
-    fill: #FFFFFF !important;
-  }
-  .stApp [data-baseweb="select"] svg,
-  .stApp button[data-testid^="stBaseButton-"] span,
-  .stApp button[kind="pills"] p,
-  .stApp button[kind="segmented_control"] p,
-  .stApp [data-testid="stPopoverButton"] span {
-    color: #0F172A !important;
-    fill: #0F172A !important;
-  }
-  .stApp button[data-testid="stBaseButton-pillsActive"] span,
-  .stApp button[data-testid="stBaseButton-segmented_controlActive"] span,
-  .stApp button[kind="pillsActive"] p,
-  .stApp button[kind="segmented_controlActive"] p {
-    color: #1D4ED8 !important;
-  }
-  .stApp [data-testid="stBaseButton-headerNoPadding"],
-  .stApp [data-testid="stToolbar"] button {
-    background-color: transparent !important;
-    color: #0F172A !important;
-  }
-</style>
-"""
 
 
 @st.cache_resource(show_spinner="Loading IMEP clinical catalog and models...")
@@ -221,23 +135,16 @@ def _split_badge_props(split: str) -> tuple[str, str, str]:
     return ("S2 novel", "red", ":material/science:")
 
 
-def _apply_plotly_theme(fig: go.Figure, *, force_light: bool) -> go.Figure:
-    """Ensure transparent backgrounds so Plotly adapts cleanly to dark and light modes."""
-    layout_kwargs: dict[str, Any] = {
-        "paper_bgcolor": "rgba(0,0,0,0)",
-        "plot_bgcolor": "rgba(0,0,0,0)",
-    }
-    if force_light:
-        layout_kwargs["font"] = {"color": LIGHT_TEXT_COLOR}
-    fig.update_layout(**layout_kwargs)
+def _apply_plotly_theme(fig: go.Figure) -> go.Figure:
+    """Ensure transparent backgrounds so Plotly adapts natively to Streamlit light and dark modes."""
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+    )
     return fig
 
 
-def _build_network_risk_figure(
-    result: RegimenScreeningResult,
-    *,
-    force_light: bool,
-) -> go.Figure:
+def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
     """Build an interactive Plotly prescription risk graph with colored severity edges."""
     badges = result.drug_badges
     n = len(badges)
@@ -336,10 +243,6 @@ def _build_network_risk_figure(
             f"SMILES: {html.escape(badge.canonical_smiles[:48])}"
         )
 
-    node_textfont: dict[str, Any] = {"size": 13, "family": "Inter, sans-serif"}
-    if force_light:
-        node_textfont["color"] = LIGHT_TEXT_COLOR
-
     fig.add_trace(
         go.Scatter(
             x=node_x,
@@ -347,7 +250,7 @@ def _build_network_risk_figure(
             mode="markers+text",
             text=node_text,
             textposition="top center",
-            textfont=node_textfont,
+            textfont={"size": 13, "family": "IBM Plex Sans, sans-serif"},
             marker={
                 "size": 30,
                 "color": node_colors,
@@ -365,7 +268,7 @@ def _build_network_risk_figure(
         xaxis={"visible": False, "range": [-1.45, 1.45]},
         yaxis={"visible": False, "range": [-1.35, 1.45], "scaleanchor": "x", "scaleratio": 1},
     )
-    return _apply_plotly_theme(fig, force_light=force_light)
+    return _apply_plotly_theme(fig)
 
 
 def _render_primary_verdict(result: RegimenScreeningResult) -> None:
@@ -425,29 +328,29 @@ def _render_primary_verdict(result: RegimenScreeningResult) -> None:
 
 
 def _render_drug_generalization_strip(badges: list[DrugRegimeBadge]) -> None:
-    """Render native bordered cards showing S0 warm vs. S1/S2 unseen status for every entered drug."""
-    st.header("Drug generalization status")
-    cols = st.columns(len(badges))
-    for col, badge in zip(cols, badges, strict=True):
-        badge_label, badge_color, badge_icon = _split_badge_props(badge.split)
-        atc_str = ", ".join(badge.atc_codes[:2]) if badge.atc_codes else "Unmapped"
-        with col:
-            with st.container(border=True, height="stretch"):
-                st.markdown(f"**{badge.drug_name}**")
-                st.badge(badge_label, color=badge_color, icon=badge_icon)
-                st.caption(f"Train deg: {badge.train_degree} · ATC: {atc_str}")
+    """Render a compact single-line horizontal strip showing S0 warm vs. S1/S2 unseen status."""
+    with st.container(horizontal=True, vertical_alignment="center"):
+        for badge in badges:
+            badge_label, badge_color, badge_icon = _split_badge_props(badge.split)
+            st.badge(f"{badge.drug_name} · {badge_label}", color=badge_color, icon=badge_icon)
+    details = [
+        f"{b.drug_name} (deg {b.train_degree}, ATC {', '.join(b.atc_codes[:2]) if b.atc_codes else 'unmapped'})"
+        for b in badges
+    ]
+    st.caption(" · ".join(details))
 
 
 def _render_svg_card(title: str, canonical_smiles: str, svg_xml: str) -> None:
-    """Render an RDKit 2D molecular SVG inside a native bordered card with a white structure canvas."""
+    """Render an RDKit 2D molecular SVG natively via st.image inside a bordered card."""
+    svg_start = svg_xml.find("<svg")
+    svg_clean = svg_xml[svg_start:] if svg_start != -1 else svg_xml
     with st.container(border=True):
         st.markdown(f"**{title}**")
         st.caption(f"Canonical SMILES: `{canonical_smiles}`")
-        safe_label = html.escape(f"2D molecular structure of {title} with substructure attribution highlights")
-        st.html(
-            f'<div role="img" aria-label="{safe_label}" '
-            'style="background:#FFFFFF; border-radius:8px; padding:8px; display:flex; justify-content:center;">'
-            f"{svg_xml}</div>"
+        st.image(
+            svg_clean,
+            width="stretch",
+            alt=f"2D molecular structure of {title} with substructure attribution highlights",
         )
 
 
@@ -456,7 +359,6 @@ def _render_tab_screening(
     result: RegimenScreeningResult,
     *,
     model_mode: str,
-    force_light: bool,
 ) -> None:
     """Tab 1: Safety screening, risk graph, guardrails, swap simulator, and progressive tables."""
     _render_primary_verdict(result)
@@ -479,21 +381,18 @@ def _render_tab_screening(
         st.metric(
             "Max risk index",
             f"{max_risk:.3f}",
-            border=True,
             help="Composite score in [0, 1] combining calibrated P(DDI) with expected clinical severity weight.",
         )
     with k2:
         st.metric(
             "Major DDIs",
             f"{major_count} / {len(result.pair_analyses)}",
-            border=True,
             help="Number of unordered drug pairs flagged as Major severity.",
         )
     with k3:
         st.metric(
             "Guardrail alerts",
             str(guardrail_total),
-            border=True,
             help=(
                 f"Intra-regimen ATC duplicates: {dup_count}; intra-regimen LASA alerts: {lasa_regimen_count}; "
                 f"external catalog LASA warnings: {lasa_catalog_count}."
@@ -503,7 +402,6 @@ def _render_tab_screening(
         st.metric(
             "Cold-start drugs",
             cold_display,
-            border=True,
             help="Count of regimen drugs held out from training (S1/S2 cold-start or custom SMILES).",
         )
 
@@ -520,11 +418,12 @@ def _render_tab_screening(
             st.badge("Moderate", color="orange", icon=":material/warning:")
             st.badge("Minor", color="blue", icon=":material/info:")
             st.badge("Low risk", color="green", icon=":material/check_circle:")
-        fig = _build_network_risk_figure(result, force_light=force_light)
+        fig = _build_network_risk_figure(result)
         st.plotly_chart(
             fig,
             width="stretch",
             theme="streamlit",
+            config=PLOTLY_CHART_CONFIG,
             alt=(
                 f"Medication interaction network for {', '.join(result.drugs)} showing "
                 f"{len(result.pair_analyses)} pairwise risk index edges up to {max_risk:.2f}."
@@ -828,7 +727,7 @@ def _render_tab_xai(engine: IMEPInferenceEngine, result: RegimenScreeningResult)
                     )
 
 
-def _render_tab_benchmarks(*, force_light: bool) -> None:
+def _render_tab_benchmarks() -> None:
     """Tab 3: Dynamic S0/S1/S2 benchmarks, calibration audit, ablations, PyTDC, and error analysis."""
     st.subheader("Leakage-free S0/S1/S2 evaluation and calibration audit")
     st.caption("All charts and tables load dynamically from exported Kaggle GPU benchmark artifacts.")
@@ -866,25 +765,21 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                 st.metric(
                     "Filtered DDI pairs",
                     f"{int(eda_stats.get('filtered_pairs', 0)):,}",
-                    border=True,
                 )
             with e2:
                 st.metric(
                     "Catalog drugs",
                     f"{int(eda_stats.get('filtered_unique_drugs', 0)):,}",
-                    border=True,
                 )
             with e3:
                 st.metric(
                     "SMILES coverage",
                     f"{float(eda_stats.get('smiles_coverage_pct', 0.0)):.1f}%",
-                    border=True,
                 )
             with e4:
                 st.metric(
                     "Murcko scaffolds",
                     f"{int(eda_stats.get('unique_murcko_scaffolds', 0)):,}",
-                    border=True,
                 )
 
         if bench_df is not None and not bench_df.empty:
@@ -897,19 +792,22 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                 fig_auprc = go.Figure()
                 for reg, color in zip(regimes, palette, strict=True):
                     sub = bench_df[bench_df["regime"] == reg]
+                    short_models = [MODEL_DISPLAY_LABELS.get(str(m), str(m)) for m in sub["model"]]
                     fig_auprc.add_trace(
-                        go.Bar(name=reg, x=sub["model"], y=sub["auprc"], marker_color=color)
+                        go.Bar(name=reg, x=short_models, y=sub["auprc"], marker_color=color)
                     )
                 fig_auprc.update_layout(
                     title="AUPRC across S0 (warm), S1 (half-cold), S2 (full-cold)",
                     barmode="group",
                     yaxis={"range": [0.0, 1.02], "title": "AUPRC"},
+                    margin={"t": 40, "b": 60, "l": 45, "r": 20},
                     height=360,
                 )
                 st.plotly_chart(
-                    _apply_plotly_theme(fig_auprc, force_light=force_light),
+                    _apply_plotly_theme(fig_auprc),
                     width="stretch",
                     theme="streamlit",
+                    config=PLOTLY_CHART_CONFIG,
                     alt="Comparison of model AUPRC across S0 warm, S1 half-cold, and S2 full-cold evaluation splits.",
                 )
 
@@ -917,10 +815,11 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                 fig_rec = go.Figure()
                 for reg, color in zip(regimes, palette, strict=True):
                     sub = bench_df[bench_df["regime"] == reg]
+                    short_models = [MODEL_DISPLAY_LABELS.get(str(m), str(m)) for m in sub["model"]]
                     fig_rec.add_trace(
                         go.Bar(
                             name=reg,
-                            x=sub["model"],
+                            x=short_models,
                             y=sub["recall_at_5_fpr"],
                             marker_color=color,
                         )
@@ -929,12 +828,14 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                     title="Clinical alert-fatigue metric: Recall @ 5% FPR",
                     barmode="group",
                     yaxis={"range": [0.0, 1.02], "title": "Recall @ 5% FPR"},
+                    margin={"t": 40, "b": 60, "l": 45, "r": 20},
                     height=360,
                 )
                 st.plotly_chart(
-                    _apply_plotly_theme(fig_rec, force_light=force_light),
+                    _apply_plotly_theme(fig_rec),
                     width="stretch",
                     theme="streamlit",
+                    config=PLOTLY_CHART_CONFIG,
                     alt="Comparison of Recall at 5 percent false positive rate across models and S0 to S2 regimes.",
                 )
 
@@ -1000,12 +901,14 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                 title=f"Reliability diagrams — {sel_model}",
                 xaxis={"title": "Mean predicted confidence", "range": [0, 1]},
                 yaxis={"title": "Empirical positive fraction", "range": [0, 1]},
+                margin={"t": 40, "b": 60, "l": 45, "r": 20},
                 height=370,
             )
             st.plotly_chart(
-                _apply_plotly_theme(fig_rel, force_light=force_light),
+                _apply_plotly_theme(fig_rel),
                 width="stretch",
                 theme="streamlit",
+                config=PLOTLY_CHART_CONFIG,
                 alt=f"Raw and calibrated reliability curves for {sel_model} across S0, S1, and S2 splits.",
             )
 
@@ -1017,7 +920,7 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                     name="ECE (raw)",
                     x=ece_regimes,
                     y=[splits_data[r].get("ece_raw", 0.0) for r in ece_regimes],
-                    marker_color="#94A3B8",
+                    marker_color=COLOR_NEUTRAL,
                 )
             )
             fig_ece.add_trace(
@@ -1025,19 +928,21 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                     name="ECE (calibrated)",
                     x=ece_regimes,
                     y=[splits_data[r].get("ece_cal", 0.0) for r in ece_regimes],
-                    marker_color=COLOR_MINOR,
+                    marker_color=COLOR_SAFE,
                 )
             )
             fig_ece.update_layout(
                 title=f"Calibration drift (ECE) — {sel_model}",
                 barmode="group",
                 yaxis={"title": "Expected calibration error (lower is better)"},
+                margin={"t": 40, "b": 60, "l": 45, "r": 20},
                 height=370,
             )
             st.plotly_chart(
-                _apply_plotly_theme(fig_ece, force_light=force_light),
+                _apply_plotly_theme(fig_ece),
                 width="stretch",
                 theme="streamlit",
+                config=PLOTLY_CHART_CONFIG,
                 alt=f"Expected calibration error before and after calibration for {sel_model} across S0, S1, and S2.",
             )
 
@@ -1080,12 +985,14 @@ def _render_tab_benchmarks(*, force_light: bool) -> None:
                     title="XGBoost AUPRC sensitivity across PU negative-sampling regimes",
                     barmode="group",
                     yaxis={"range": [0, 1.02], "title": "AUPRC"},
+                    margin={"t": 40, "b": 60, "l": 45, "r": 20},
                     height=340,
                 )
                 st.plotly_chart(
-                    _apply_plotly_theme(fig_abl, force_light=force_light),
+                    _apply_plotly_theme(fig_abl),
                     width="stretch",
                     theme="streamlit",
+                    config=PLOTLY_CHART_CONFIG,
                     alt="XGBoost AUPRC sensitivity comparing uniform and degree-matched PU negative sampling.",
                 )
                 st.dataframe(
@@ -1215,6 +1122,15 @@ def _on_regimen_change() -> None:
     st.session_state["active_scenario"] = matched
 
 
+def _on_theme_change() -> None:
+    """Persist the selected theme mode in query parameters for native Streamlit sync."""
+    mode = st.session_state.get("ui_theme_mode", "System")
+    if mode == "Light":
+        st.query_params["theme"] = "light"
+    else:
+        st.query_params.pop("theme", None)
+
+
 def _on_reset_regimen() -> None:
     """Reset the active regimen back to the default Warfarin + Aspirin demo scenario."""
     st.session_state["active_scenario"] = "Warfarin + Aspirin"
@@ -1243,33 +1159,52 @@ def main() -> None:
     if "active_scenario" not in st.session_state:
         st.session_state["active_scenario"] = "Warfarin + Aspirin"
 
-    # Top header row with inline academic badge/disclaimer popover + top-right theme switcher
-    header_left, header_right = st.columns([4.2, 1.3], vertical_alignment="center")
+    # Determine desired theme mode from query param (default: System)
+    qp_theme = st.query_params.get("theme", "system")
+    initial_mode = "Light" if str(qp_theme).lower() == "light" else "System"
+    if "ui_theme_mode" not in st.session_state:
+        st.session_state["ui_theme_mode"] = initial_mode
+
+    # Top header row with plain subtitle + top-right disclaimer popover and native theme switcher
+    header_left, header_right = st.columns([3.8, 1.6], vertical_alignment="center")
     with header_left:
         st.title("Medication error prevention")
         st.caption(
-            "Severity-aware DDI prediction, WHO ATC duplicate-therapy and ISMP LASA guardrails, "
-            "safer-alternative swap simulation, and RDKit substructure XAI."
+            "Check 2–5 medications for dangerous interactions, duplicate therapy, "
+            "look-alike names, and safer swaps."
         )
-        with st.container(horizontal=True, vertical_alignment="center"):
-            st.badge("Academic prototype", color="orange", icon=":material/science:")
-            with st.popover("Disclaimer", icon=":material/info:"):
-                st.markdown(DISCLAIMER_TEXT)
 
     with header_right:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
-            theme_mode = st.segmented_control(
+            with st.popover("Disclaimer", icon=":material/info:"):
+                st.markdown(DISCLAIMER_TEXT)
+            st.segmented_control(
                 "Theme",
                 options=["System", "Light"],
-                default="System",
                 required=True,
                 key="ui_theme_mode",
+                on_change=_on_theme_change,
                 label_visibility="collapsed",
             )
 
-    force_light = theme_mode == "Light"
-    if force_light:
-        st.html(LIGHT_THEME_OVERRIDE_HTML)
+    target_theme = "Light" if st.session_state["ui_theme_mode"] == "Light" else "System"
+    st.html(
+        f"""
+        <script>
+          (function() {{
+            try {{
+              const key = "stActiveTheme-/-v2";
+              const desired = JSON.stringify({json.dumps(target_theme)});
+              if (window.localStorage.getItem(key) !== desired) {{
+                window.localStorage.setItem(key, desired);
+                window.location.reload();
+              }}
+            }} catch (e) {{}}
+          }})();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
 
     # Sidebar: Demo scenarios, prescription regimen, custom SMILES, and model configuration
     with st.sidebar:
@@ -1287,7 +1222,7 @@ def main() -> None:
             st.caption(scenario_caption)
 
         st.divider()
-        st.subheader("Prescription regimen (2–5 drugs)")
+        st.subheader("Prescription (2–5 drugs)")
         selected_drugs = st.multiselect(
             "Medications",
             options=available,
@@ -1394,7 +1329,6 @@ def main() -> None:
                 engine,
                 screening_result,
                 model_mode=model_mode,
-                force_light=force_light,
             )
 
     with tab2:
@@ -1408,7 +1342,7 @@ def main() -> None:
             _render_tab_xai(engine, screening_result)
 
     with tab3:
-        _render_tab_benchmarks(force_light=force_light)
+        _render_tab_benchmarks()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
-# Dual light/dark clinical theme for IMEP (follows system preference by default)
+# Clinical dual light/dark theme for IMEP (follows system preference by default)
 
 [theme]
-showWidgetBorder = true
+showWidgetBorder = false
 showSidebarBorder = true
 baseRadius = "8px"
 buttonRadius = "8px"
@@ -11,92 +11,90 @@ codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+
 baseFontSize = 14
 baseFontWeight = 400
 codeFontSize = "13px"
-headingFontSizes = ["28px", "22px", "18px", "16px", "14px", "12px"]
-headingFontWeights = [700, 600, 600, 600, 500, 500]
-metricValueFontSize = "1.75rem"
+headingFontSizes = ["26px", "20px", "16px", "15px", "14px", "12px"]
+headingFontWeights = [700, 600, 600, 500, 500, 500]
+metricValueFontSize = "1.65rem"
 metricValueFontWeight = 700
 linkUnderline = false
 paddingTop = "0.75rem"
 paddingBottom = "2.5rem"
 
 [theme.light]
-primaryColor = "#1D4ED8"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F6F9"
-codeBackgroundColor = "#F1F5F9"
-textColor = "#0F172A"
-linkColor = "#1D4ED8"
-borderColor = "#CBD5E1"
-codeTextColor = "#1E293B"
+primaryColor = "#0B5E58"
+backgroundColor = "#FCFDFE"
+secondaryBackgroundColor = "#F3F5F8"
+codeBackgroundColor = "#EEF2F6"
+textColor = "#111827"
+linkColor = "#0B5E58"
+borderColor = "#D8DEE6"
+codeTextColor = "#1F2937"
 greenColor = "#047857"
 redColor = "#B91C1C"
 yellowColor = "#B45309"
 orangeColor = "#C2410C"
 blueColor = "#1D4ED8"
 violetColor = "#6D28D9"
-grayColor = "#475569"
+grayColor = "#4B5563"
 chartCategoricalColors = [
-    "#1D4ED8",
-    "#047857",
-    "#6D28D9",
-    "#B91C1C",
-    "#B45309",
-    "#0369A1",
-    "#475569",
-    "#C2410C",
+    "#0F766E",
+    "#D97706",
+    "#DC2626",
+    "#2563EB",
+    "#7C3AED",
+    "#059669",
+    "#64748B",
 ]
-dataframeBorderColor = "#CBD5E1"
-dataframeHeaderBackgroundColor = "#E2E8F0"
-dataframeHeaderTextColor = "#0F172A"
+dataframeBorderColor = "#D8DEE6"
+dataframeHeaderBackgroundColor = "#EEF2F6"
+dataframeHeaderTextColor = "#111827"
 
 [theme.dark]
-primaryColor = "#3B82F6"
-backgroundColor = "#0B1120"
-secondaryBackgroundColor = "#151E32"
-codeBackgroundColor = "#1E293B"
-textColor = "#F1F5F9"
-linkColor = "#60A5FA"
-borderColor = "#334155"
-codeTextColor = "#E2E8F0"
+primaryColor = "#0D9488"
+backgroundColor = "#141619"
+secondaryBackgroundColor = "#1C1F24"
+codeBackgroundColor = "#22262D"
+textColor = "#EAECEF"
+linkColor = "#2DD4BF"
+borderColor = "#2B303A"
+codeTextColor = "#D1D7E0"
 greenColor = "#34D399"
 redColor = "#F87171"
 yellowColor = "#FBBF24"
 orangeColor = "#FB923C"
 blueColor = "#60A5FA"
 violetColor = "#A78BFA"
-grayColor = "#94A3B8"
+grayColor = "#9CA3AF"
 chartCategoricalColors = [
-    "#60A5FA",
-    "#34D399",
-    "#A78BFA",
+    "#2DD4BF",
+    "#F59E0B",
     "#F87171",
-    "#FBBF24",
-    "#38BDF8",
-    "#94A3B8",
-    "#FB923C",
+    "#60A5FA",
+    "#A78BFA",
+    "#34D399",
+    "#9CA3AF",
 ]
-dataframeBorderColor = "#334155"
-dataframeHeaderBackgroundColor = "#1E293B"
-dataframeHeaderTextColor = "#F8FAFC"
+dataframeBorderColor = "#2B303A"
+dataframeHeaderBackgroundColor = "#1C1F24"
+dataframeHeaderTextColor = "#EAECEF"
 
 [theme.sidebar]
 paddingTop = "0.75rem"
 paddingBottom = "1.5rem"
 
 [theme.light.sidebar]
-backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#EEF2F6"
+backgroundColor = "#F5F7FA"
+secondaryBackgroundColor = "#EBF0F5"
 codeBackgroundColor = "#E2E8F0"
-textColor = "#0F172A"
-borderColor = "#CBD5E1"
-primaryColor = "#1D4ED8"
-linkColor = "#1D4ED8"
+textColor = "#111827"
+borderColor = "#D8DEE6"
+primaryColor = "#0B5E58"
+linkColor = "#0B5E58"
 
 [theme.dark.sidebar]
-backgroundColor = "#070C17"
-secondaryBackgroundColor = "#151E32"
-codeBackgroundColor = "#1E293B"
-textColor = "#F1F5F9"
-borderColor = "#334155"
-primaryColor = "#3B82F6"
-linkColor = "#60A5FA"
+backgroundColor = "#0F1114"
+secondaryBackgroundColor = "#1A1D22"
+codeBackgroundColor = "#22262D"
+textColor = "#EAECEF"
+borderColor = "#262A33"
+primaryColor = "#0D9488"
+linkColor = "#2DD4BF"
