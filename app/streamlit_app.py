@@ -1,4 +1,4 @@
-"""Interactive Clinical Decision-Support Web Application for IMEP."""
+"""Interactive clinical decision-support web application for IMEP."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit.components.v1 as components
 
 # Ensure repo root is importable when launched via `streamlit run app/streamlit_app.py`.
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -32,13 +31,13 @@ from src.inference import (  # noqa: E402
 
 ARTIFACTS_DIR = REPO_ROOT / "artifacts"
 
-# High-contrast accessible clinical palette (WCAG AA on white/light-neutral surfaces)
-COLOR_MAJOR = "#DC2626"
-COLOR_MODERATE = "#D97706"
-COLOR_MINOR = "#2563EB"
-COLOR_SAFE = "#059669"
+# High-contrast clinical palette (>= 4.5:1 contrast with white text on badges/markers)
+COLOR_MAJOR = "#B91C1C"
+COLOR_MODERATE = "#B45309"
+COLOR_MINOR = "#1D4ED8"
+COLOR_SAFE = "#047857"
 COLOR_NEUTRAL = "#475569"
-COLOR_SLATE = "#0F172A"
+LIGHT_TEXT_COLOR = "#0F172A"
 
 DISCLAIMER_TEXT = (
     "Academic Research Prototype Only — Not a Certified Medical Device. "
@@ -46,99 +45,103 @@ DISCLAIMER_TEXT = (
     "do not use for clinical prescribing."
 )
 
-CLINICAL_CSS = """
+# Concise 1-line scenario labels mapped to canonical CLINICAL_PRESETS keys
+SCENARIO_SPECS: dict[str, tuple[str, str]] = {
+    "Warfarin + Aspirin": (
+        "Warfarin + Aspirin (Major Bleeding DDI)",
+        "Major bleeding interaction with safer Acetaminophen substitution.",
+    ),
+    "Sildenafil + Nitroglycerin": (
+        "Sildenafil + Nitroglycerin (Severe Hypotension DDI)",
+        "Contraindicated PDE5 inhibitor and organic nitrate combination.",
+    ),
+    "Ibuprofen + Naproxen": (
+        "Ibuprofen + Naproxen (ATC M01AE Duplicate Therapy)",
+        "WHO ATC Level-4 M01AE propionic acid NSAID duplicate therapy.",
+    ),
+    "Hydralazine + Hydroxyzine": (
+        "Hydralazine + Hydroxyzine (ISMP LASA Name-Confusion)",
+        "ISMP high-alert look-alike sound-alike dispensing confusion pair.",
+    ),
+    "5-drug regimen": (
+        "5-Drug Polypharmacy Stress Test",
+        "All 10 unordered pairs, guardrails, swaps, and XAI within 2.0 s CPU.",
+    ),
+}
+
+LIGHT_THEME_OVERRIDE_HTML = """
 <style>
-  .stApp {
-    background-color: #F8FAFC;
+  :root,
+  .stApp,
+  [data-testid="stAppViewContainer"],
+  [data-testid="stHeader"] {
+    color-scheme: light !important;
+    --primary-color: #1D4ED8;
+    --background-color: #FFFFFF;
+    --secondary-background-color: #F4F6F9;
+    --text-color: #0F172A;
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+  }
+  [data-testid="stSidebar"],
+  [data-testid="stSidebar"] > div:first-child {
+    color-scheme: light !important;
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-color: #CBD5E1 !important;
+  }
+  .stApp h1,
+  .stApp h2,
+  .stApp h3,
+  .stApp h4,
+  .stApp p,
+  .stApp label,
+  .stApp [data-testid="stMetricValue"],
+  .stApp [data-testid="stMetricLabel"] {
     color: #0F172A;
   }
-  .imep-disclaimer {
-    background-color: #FFFBEB;
-    border: 1px solid #F59E0B;
-    border-left: 5px solid #D97706;
-    border-radius: 6px;
-    padding: 0.75rem 1rem;
-    margin-bottom: 1rem;
-    color: #78350F;
-    font-size: 0.9rem;
-    line-height: 1.45;
-  }
-  .imep-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-  }
-  .imep-title {
-    font-size: 1.65rem;
-    font-weight: 700;
-    color: #0F172A;
-    margin: 0;
-  }
-  .imep-subtitle {
-    font-size: 0.92rem;
+  .stApp [data-testid="stCaptionContainer"] p {
     color: #475569;
-    margin: 0 0 0.75rem 0;
   }
-  .imep-badge-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    margin: 0.4rem 0 1rem 0;
+  .stApp [data-testid="stVerticalBlockBorderWrapper"],
+  .stApp [data-testid="stMetric"] {
+    border-color: #CBD5E1 !important;
   }
-  .imep-drug-badge {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    padding: 0.55rem 0.8rem;
-    min-width: 175px;
-    flex: 1 1 180px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  .stApp button[data-testid^="stBaseButton-"],
+  .stApp [data-testid="stPopoverButton"],
+  .stApp [data-testid="stExpander"] summary {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-color: #CBD5E1 !important;
   }
-  .imep-pill {
-    display: inline-block;
-    font-size: 0.72rem;
-    font-weight: 600;
-    padding: 0.14rem 0.5rem;
-    border-radius: 999px;
-    margin-left: 0.35rem;
+  .stApp button[data-testid="stBaseButton-pillsActive"],
+  .stApp button[data-testid="stBaseButton-segmented_controlActive"],
+  .stApp button[data-testid="stBaseButton-primary"] {
+    background-color: #EFF6FF !important;
+    color: #1D4ED8 !important;
+    border-color: #1D4ED8 !important;
   }
-  .imep-alert-card {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    padding: 0.75rem 0.95rem;
-    margin-bottom: 0.65rem;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  .stApp [data-baseweb="select"] > div,
+  .stApp [data-baseweb="base-input"],
+  .stApp [data-baseweb="input"] {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+    border-color: #CBD5E1 !important;
   }
-  .imep-kpi-card {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    padding: 0.7rem 0.9rem;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  .stApp [data-baseweb="select"] svg,
+  .stApp button[data-testid^="stBaseButton-"] span,
+  .stApp [data-testid="stPopoverButton"] span {
+    color: #0F172A !important;
+    fill: #0F172A !important;
   }
-  .imep-kpi-label {
-    font-size: 0.76rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: #64748B;
+  .stApp button[data-testid="stBaseButton-pillsActive"] span,
+  .stApp button[data-testid="stBaseButton-segmented_controlActive"] span {
+    color: #1D4ED8 !important;
   }
-  .imep-kpi-value {
-    font-size: 1.45rem;
-    font-weight: 700;
-    margin-top: 0.2rem;
-    color: #0F172A;
-  }
-  .imep-swap-card {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    padding: 0.9rem 1rem;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  .stApp [data-testid="stBaseButton-headerNoPadding"],
+  .stApp [data-testid="stToolbar"] button {
+    background-color: transparent !important;
+    color: #0F172A !important;
   }
 </style>
 """
@@ -187,18 +190,34 @@ def _severity_color(severity_label: str, risk_index: float) -> str:
     return COLOR_SAFE
 
 
-def _split_badge_style(split: str) -> tuple[str, str, str]:
-    """Return `(label, bg_hex, fg_hex)` for a drug's training split status."""
+def _split_badge_props(split: str) -> tuple[str, str, str]:
+    """Return `(label, badge_color, material_icon)` for a drug's generalization split."""
     if split == "train":
-        return ("In-Distribution (S0)", "#ECFDF5", "#047857")
+        return ("S0 warm", "green", ":material/verified:")
     if split == "val":
-        return ("Validation Holdout", "#EFF6FF", "#1D4ED8")
+        return ("Validation", "blue", ":material/rule:")
     if split == "test":
-        return ("Cold-Start Test (S1/S2)", "#FFFBEB", "#B45309")
-    return ("Novel / Unseen (S2)", "#FEF2F2", "#B91C1C")
+        return ("S1/S2 unseen", "orange", ":material/ac_unit:")
+    return ("S2 novel", "red", ":material/science:")
 
 
-def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
+def _apply_plotly_theme(fig: go.Figure, *, force_light: bool) -> go.Figure:
+    """Ensure transparent backgrounds so Plotly adapts cleanly to dark and light modes."""
+    layout_kwargs: dict[str, Any] = {
+        "paper_bgcolor": "rgba(0,0,0,0)",
+        "plot_bgcolor": "rgba(0,0,0,0)",
+    }
+    if force_light:
+        layout_kwargs["font"] = {"color": LIGHT_TEXT_COLOR}
+    fig.update_layout(**layout_kwargs)
+    return fig
+
+
+def _build_network_risk_figure(
+    result: RegimenScreeningResult,
+    *,
+    force_light: bool,
+) -> go.Figure:
     """Build an interactive Plotly prescription risk graph with colored severity edges."""
     badges = result.drug_badges
     n = len(badges)
@@ -209,7 +228,6 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
 
     fig = go.Figure()
 
-    # Draw pairwise risk edges + invisible midpoint hover markers for rich tooltips
     mid_x: list[float] = []
     mid_y: list[float] = []
     mid_hover: list[str] = []
@@ -219,7 +237,7 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
         x0, y0 = positions[pair.drug_a]
         x1, y1 = positions[pair.drug_b]
         color = _severity_color(pair.severity_label, pair.risk_index)
-        width = 2.0 + 7.0 * float(pair.risk_index)
+        width = 2.5 + 6.5 * float(pair.risk_index)
 
         fig.add_trace(
             go.Scatter(
@@ -235,13 +253,13 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
         ref_note = pair.known_ddinter_severity or "Unlisted in DDInter"
         hover_html = (
             f"<b>{html.escape(pair.drug_a)} + {html.escape(pair.drug_b)}</b><br>"
-            f"Severity Tier: <b>{pair.severity_label}</b><br>"
-            f"Risk Index: <b>{pair.risk_index:.3f}</b><br>"
+            f"Severity tier: <b>{pair.severity_label}</b><br>"
+            f"Risk index: <b>{pair.risk_index:.3f}</b><br>"
             f"Calibrated P(DDI): {pair.ddi_prob:.3f}<br>"
             f"P(Minor/Mod/Major): {pair.severity_probs[0]:.2f} / "
             f"{pair.severity_probs[1]:.2f} / {pair.severity_probs[2]:.2f}<br>"
             f"Regime: {pair.regime_badge}<br>"
-            f"DDInter Ref: {ref_note}"
+            f"DDInter reference: {ref_note}"
         )
         mid_x.append(0.5 * (x0 + x1))
         mid_y.append(0.5 * (y0 + y1))
@@ -258,7 +276,7 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
                 textposition="middle center",
                 textfont={"size": 10, "color": "#FFFFFF"},
                 marker={
-                    "size": 26,
+                    "size": 28,
                     "color": mid_colors,
                     "line": {"color": "#FFFFFF", "width": 1.5},
                 },
@@ -268,7 +286,6 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
             )
         )
 
-    # Draw drug nodes colored by S0/Train vs Cold-Start/Unseen status
     node_x: list[float] = []
     node_y: list[float] = []
     node_text: list[str] = []
@@ -281,7 +298,7 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
         node_y.append(y)
         node_text.append(badge.drug_name)
         if badge.split == "train":
-            node_colors.append("#0F766E")
+            node_colors.append(COLOR_SAFE)
         elif badge.split == "val":
             node_colors.append(COLOR_MINOR)
         elif badge.split == "test":
@@ -290,14 +307,18 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
             node_colors.append(COLOR_MAJOR)
 
         atc_str = ", ".join(badge.atc_codes) if badge.atc_codes else "Unmapped"
-        split_label, _, _ = _split_badge_style(badge.split)
+        split_label, _, _ = _split_badge_props(badge.split)
         node_hover.append(
             f"<b>{html.escape(badge.drug_name)}</b><br>"
-            f"Split Status: {split_label}<br>"
-            f"Train Degree: {badge.train_degree}<br>"
+            f"Generalization status: {split_label}<br>"
+            f"Train degree: {badge.train_degree}<br>"
             f"WHO ATC: {html.escape(atc_str)}<br>"
             f"SMILES: {html.escape(badge.canonical_smiles[:48])}"
         )
+
+    node_textfont: dict[str, Any] = {"size": 13, "family": "Inter, sans-serif"}
+    if force_light:
+        node_textfont["color"] = LIGHT_TEXT_COLOR
 
     fig.add_trace(
         go.Scatter(
@@ -306,11 +327,11 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
             mode="markers+text",
             text=node_text,
             textposition="top center",
-            textfont={"size": 13, "color": COLOR_SLATE, "family": "sans-serif"},
+            textfont=node_textfont,
             marker={
                 "size": 30,
                 "color": node_colors,
-                "line": {"color": "#FFFFFF", "width": 2.5},
+                "line": {"color": "#FFFFFF", "width": 2},
             },
             hovertext=node_hover,
             hoverinfo="text",
@@ -319,382 +340,478 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
     )
 
     fig.update_layout(
-        height=390,
-        margin={"l": 20, "r": 20, "t": 20, "b": 20},
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#FFFFFF",
+        height=370,
+        margin={"l": 16, "r": 16, "t": 16, "b": 16},
         xaxis={"visible": False, "range": [-1.45, 1.45]},
         yaxis={"visible": False, "range": [-1.35, 1.45], "scaleanchor": "x", "scaleratio": 1},
     )
-    return fig
+    return _apply_plotly_theme(fig, force_light=force_light)
 
 
-def _render_kpi_card(label: str, value: str, accent_color: str = COLOR_SLATE) -> None:
-    """Render a clean bordered clinical KPI card."""
-    st.markdown(
-        f"""
-        <div class="imep-kpi-card" style="border-top: 3px solid {accent_color};">
-          <div class="imep-kpi-label">{html.escape(label)}</div>
-          <div class="imep-kpi-value" style="color: {accent_color};">{html.escape(value)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def _render_drug_badges(badges: list[DrugRegimeBadge]) -> None:
-    """Render the S0/S1/S2 seen-vs-unseen confidence badge strip for every drug in the regimen."""
-    cards: list[str] = []
-    for badge in badges:
-        label, bg_hex, fg_hex = _split_badge_style(badge.split)
-        atc_str = ", ".join(badge.atc_codes[:3]) if badge.atc_codes else "No ATC code"
-        cards.append(
-            f"""
-            <div class="imep-drug-badge">
-              <div style="font-weight: 700; font-size: 0.95rem; color: #0F172A;">
-                {html.escape(badge.drug_name)}
-                <span class="imep-pill" style="background: {bg_hex}; color: {fg_hex};">
-                  {html.escape(label)}
-                </span>
-              </div>
-              <div style="font-size: 0.78rem; color: #475569; margin-top: 0.3rem;">
-                Train Degree: <b>{badge.train_degree}</b> &middot; ATC: <code>{html.escape(atc_str)}</code>
-              </div>
-            </div>
-            """
+def _render_primary_verdict(result: RegimenScreeningResult) -> None:
+    """Render a native top-of-tab clinical verdict banner summarizing the highest priority finding."""
+    major_pairs = [
+        p
+        for p in result.pair_analyses
+        if p.severity_label == "Major" or p.known_ddinter_severity == "Major"
+    ]
+    if major_pairs:
+        top = max(major_pairs, key=lambda p: p.risk_index)
+        extra = f" ({len(major_pairs)} major pairs in regimen)" if len(major_pairs) > 1 else ""
+        st.error(
+            f"Risk index {top.risk_index:.3f} with calibrated P(DDI) = {top.ddi_prob:.3f}{extra}. "
+            "Review clinical guardrails and safer ATC substitutes below.",
+            title=f"Major interaction detected — {top.drug_a} + {top.drug_b}",
+            icon=":material/dangerous:",
         )
-    st.markdown(f'<div class="imep-badge-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+        return
 
+    if result.guardrails.atc_duplicates:
+        dup = result.guardrails.atc_duplicates[0]
+        st.warning(
+            f"Both medications share WHO ATC Level-{dup.level} code {dup.shared_code} "
+            f"({dup.class_description}). Consider a non-duplicating alternative below.",
+            title=f"ATC duplicate therapy — {dup.drug_a} + {dup.drug_b}",
+            icon=":material/content_copy:",
+        )
+        return
 
-def _render_svg_card(title: str, canonical_smiles: str, svg_xml: str, height: int = 305) -> None:
-    """Embed a crisp RDKit 2D molecular SVG inside a neutral framed card."""
-    st.markdown(f"**{title}**")
-    st.caption(f"Canonical SMILES: `{canonical_smiles}`")
-    framed_html = (
-        '<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;'
-        'padding:8px;display:flex;justify-content:center;align-items:center;">'
-        f"{svg_xml}</div>"
+    if result.guardrails.lasa_alerts:
+        lasa = result.guardrails.lasa_alerts[0]
+        st.warning(
+            f"{lasa.note} (Levenshtein similarity: {lasa.levenshtein_similarity:.2f}, "
+            f"phonetic match: {lasa.phonetic_match}). Verify Tall Man lettering and indication.",
+            title=f"ISMP look-alike sound-alike risk — {lasa.drug_a} + {lasa.drug_b}",
+            icon=":material/visibility:",
+        )
+        return
+
+    top_pair = max(result.pair_analyses, key=lambda p: p.risk_index)
+    if top_pair.risk_index >= 0.35 or top_pair.severity_label == "Moderate":
+        st.warning(
+            f"Highest pair risk index is {top_pair.risk_index:.3f} (calibrated P(DDI) = {top_pair.ddi_prob:.3f}). "
+            "Monitor therapy and inspect pairwise breakdown if clinically indicated.",
+            title=f"Moderate interaction risk — {top_pair.drug_a} + {top_pair.drug_b}",
+            icon=":material/warning:",
+        )
+        return
+
+    st.success(
+        f"Screened {len(result.pair_analyses)} unordered pair(s) with max risk index {top_pair.risk_index:.3f} "
+        "and zero intra-regimen ATC duplicate or ISMP LASA conflicts.",
+        title="No major interaction or guardrail conflict detected",
+        icon=":material/check_circle:",
     )
-    components.html(framed_html, height=height, scrolling=False)
+
+
+def _render_drug_generalization_strip(badges: list[DrugRegimeBadge]) -> None:
+    """Render native bordered cards showing S0 warm vs. S1/S2 unseen status for every entered drug."""
+    st.header("Drug generalization status")
+    cols = st.columns(len(badges))
+    for col, badge in zip(cols, badges, strict=True):
+        badge_label, badge_color, badge_icon = _split_badge_props(badge.split)
+        atc_str = ", ".join(badge.atc_codes[:2]) if badge.atc_codes else "Unmapped"
+        with col:
+            with st.container(border=True, height="stretch"):
+                st.markdown(f"**{badge.drug_name}**")
+                st.badge(badge_label, color=badge_color, icon=badge_icon)
+                st.caption(f"Train deg: {badge.train_degree} · ATC: {atc_str}")
+
+
+def _render_svg_card(title: str, canonical_smiles: str, svg_xml: str) -> None:
+    """Render an RDKit 2D molecular SVG inside a native bordered card with a white structure canvas."""
+    with st.container(border=True):
+        st.markdown(f"**{title}**")
+        st.caption(f"Canonical SMILES: `{canonical_smiles}`")
+        safe_label = html.escape(f"2D molecular structure of {title} with substructure attribution highlights")
+        st.html(
+            f'<div role="img" aria-label="{safe_label}" '
+            'style="background:#FFFFFF; border-radius:8px; padding:8px; display:flex; justify-content:center;">'
+            f"{svg_xml}</div>"
+        )
 
 
 def _render_tab_screening(
     engine: IMEPInferenceEngine,
     result: RegimenScreeningResult,
+    *,
     model_mode: str,
+    force_light: bool,
 ) -> None:
-    """Tab 1: Prescription Safety Screening, Risk Network, Guardrails, and Swap Simulator."""
+    """Tab 1: Safety screening, risk graph, guardrails, swap simulator, and progressive tables."""
+    _render_primary_verdict(result)
+
     max_risk = max((p.risk_index for p in result.pair_analyses), default=0.0)
-    major_count = sum(1 for p in result.pair_analyses if p.severity_label == "Major")
+    major_count = sum(
+        1
+        for p in result.pair_analyses
+        if p.severity_label == "Major" or p.known_ddinter_severity == "Major"
+    )
     dup_count = len(result.guardrails.atc_duplicates)
     lasa_regimen_count = len(result.guardrails.lasa_alerts)
     lasa_catalog_count = len(result.guardrails.catalog_lasa_warnings)
+    guardrail_total = dup_count + lasa_regimen_count
+    cold_count = sum(1 for b in result.drug_badges if b.split != "train")
+    cold_display = f"{cold_count} of {len(result.drug_badges)} unseen" if cold_count else "All S0 warm"
 
-    # Top KPI strip
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4 = st.columns(4)
     with k1:
-        risk_color = (
-            COLOR_MAJOR if max_risk >= 0.60 else COLOR_MODERATE if max_risk >= 0.35 else COLOR_SAFE
+        st.metric(
+            "Max risk index",
+            f"{max_risk:.3f}",
+            border=True,
+            help="Composite score in [0, 1] combining calibrated P(DDI) with expected clinical severity weight.",
         )
-        _render_kpi_card("Max Risk Index", f"{max_risk:.3f}", risk_color)
     with k2:
-        _render_kpi_card("Major DDIs", str(major_count), COLOR_MAJOR if major_count else COLOR_SAFE)
-    with k3:
-        _render_kpi_card("ATC Duplicates", str(dup_count), COLOR_MODERATE if dup_count else COLOR_SAFE)
-    with k4:
-        lasa_label = f"{lasa_regimen_count} (+{lasa_catalog_count} ref)"
-        _render_kpi_card(
-            "LASA Alerts",
-            lasa_label,
-            COLOR_MAJOR if lasa_regimen_count else COLOR_MINOR if lasa_catalog_count else COLOR_SAFE,
+        st.metric(
+            "Major DDIs",
+            f"{major_count} / {len(result.pair_analyses)}",
+            border=True,
+            help="Number of unordered drug pairs flagged as Major severity.",
         )
-    with k5:
-        lat_color = COLOR_SAFE if result.latency_ms < 2000.0 else COLOR_MAJOR
-        _render_kpi_card("CPU Latency", f"{result.latency_ms:.1f} ms", lat_color)
+    with k3:
+        st.metric(
+            "Guardrail alerts",
+            str(guardrail_total),
+            border=True,
+            help=(
+                f"Intra-regimen ATC duplicates: {dup_count}; intra-regimen LASA alerts: {lasa_regimen_count}; "
+                f"external catalog LASA warnings: {lasa_catalog_count}."
+            ),
+        )
+    with k4:
+        st.metric(
+            "Cold-start drugs",
+            cold_display,
+            border=True,
+            help="Count of regimen drugs held out from training (S1/S2 cold-start or custom SMILES).",
+        )
 
-    st.markdown("#### Drug Generalization Status ($S_0$ Warm vs. $S_1/S_2$ Cold-Start)")
-    _render_drug_badges(result.drug_badges)
+    active_model_label = result.pair_analyses[0].model_used if result.pair_analyses else model_mode
+    st.caption(f"CPU latency: {result.latency_ms:.1f} ms · Active scorer: {active_model_label}")
 
-    # Interactive Risk Graph + Guardrails Panel
+    _render_drug_generalization_strip(result.drug_badges)
+
     col_graph, col_guard = st.columns([1.35, 1.0], gap="large")
     with col_graph:
-        st.markdown("#### Prescription Interaction Risk Graph")
-        st.caption(
-            "Edge color indicates severity tier (Red = Major, Amber = Moderate, Blue = Minor, Green = Low Risk); "
-            "edge thickness and midpoint badge show composite Risk Index."
+        st.header("Interaction risk graph")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.badge("Major", color="red", icon=":material/dangerous:")
+            st.badge("Moderate", color="orange", icon=":material/warning:")
+            st.badge("Minor", color="blue", icon=":material/info:")
+            st.badge("Low risk", color="green", icon=":material/check_circle:")
+        fig = _build_network_risk_figure(result, force_light=force_light)
+        st.plotly_chart(
+            fig,
+            width="stretch",
+            theme="streamlit",
+            alt=(
+                f"Medication interaction network for {', '.join(result.drugs)} showing "
+                f"{len(result.pair_analyses)} pairwise risk index edges up to {max_risk:.2f}."
+            ),
         )
-        fig = _build_network_risk_figure(result)
-        st.plotly_chart(fig, use_container_width=True)
 
     with col_guard:
-        st.markdown("#### Clinical Guardrails (ATC & ISMP LASA)")
+        st.header("Clinical guardrails")
         has_primary_alert = bool(
             result.guardrails.atc_duplicates or result.guardrails.lasa_alerts
         )
         if not has_primary_alert:
-            st.markdown(
-                f"""
-                <div class="imep-alert-card" style="border-left: 4px solid {COLOR_SAFE};">
-                  <b style="color:{COLOR_SAFE};">No Intra-Regimen ATC Duplicate or LASA Conflict</b>
-                  <div style="font-size:0.85rem;color:#475569;margin-top:0.25rem;">
-                    Entered medications belong to distinct WHO ATC subgroups and do not match high-risk LASA confusion pairs.
-                  </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            with st.container(border=True):
+                st.badge("No intra-regimen conflict", color="green", icon=":material/check_circle:")
+                st.markdown(
+                    "Entered medications belong to distinct WHO ATC subgroups and do not match "
+                    "intra-regimen ISMP look-alike sound-alike confusion pairs."
+                )
 
         for dup in result.guardrails.atc_duplicates:
-            accent = COLOR_MAJOR if dup.level == 4 else COLOR_MODERATE
-            st.markdown(
-                f"""
-                <div class="imep-alert-card" style="border-left: 4px solid {accent};">
-                  <b style="color:{accent};">ATC Level-{dup.level} Duplicate Therapy ({html.escape(dup.shared_code)})</b>
-                  <div style="font-size:0.86rem;color:#0F172A;margin-top:0.2rem;">
-                    <b>{html.escape(dup.drug_a)}</b> &amp; <b>{html.escape(dup.drug_b)}</b>
-                  </div>
-                  <div style="font-size:0.82rem;color:#475569;margin-top:0.15rem;">
-                    {html.escape(dup.class_description)} &middot; Severity: <b>{html.escape(dup.severity)}</b>
-                  </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            dup_color = "red" if dup.level == 4 else "orange"
+            with st.container(border=True):
+                st.badge(
+                    f"ATC Level-{dup.level} duplicate · {dup.shared_code}",
+                    color=dup_color,
+                    icon=":material/content_copy:",
+                )
+                st.markdown(f"**{dup.drug_a}** and **{dup.drug_b}**")
+                st.caption(f"{dup.class_description} · Severity: {dup.severity}")
 
         for lasa in result.guardrails.lasa_alerts:
-            accent = COLOR_MAJOR if lasa.risk_tier == "High" else COLOR_MODERATE
-            ismp_tag = "ISMP Listed" if lasa.ismp_listed else "Phonetic/Orthographic Flag"
-            st.markdown(
-                f"""
-                <div class="imep-alert-card" style="border-left: 4px solid {accent};">
-                  <b style="color:{accent};">ISMP LASA Name-Confusion Alert ({ismp_tag})</b>
-                  <div style="font-size:0.86rem;color:#0F172A;margin-top:0.2rem;">
-                    <b>{html.escape(lasa.drug_a)}</b> vs. <b>{html.escape(lasa.drug_b)}</b>
-                    (Levenshtein: {lasa.levenshtein_similarity:.2f}, Phonetic: {lasa.phonetic_match})
-                  </div>
-                  <div style="font-size:0.82rem;color:#475569;margin-top:0.15rem;">
-                    {html.escape(lasa.note)}
-                  </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            lasa_color = "red" if lasa.risk_tier == "High" else "orange"
+            ismp_tag = "ISMP listed" if lasa.ismp_listed else "Phonetic/orthographic flag"
+            with st.container(border=True):
+                st.badge(f"LASA risk · {ismp_tag}", color=lasa_color, icon=":material/visibility:")
+                st.markdown(f"**{lasa.drug_a}** vs. **{lasa.drug_b}**")
+                st.caption(
+                    f"Levenshtein: {lasa.levenshtein_similarity:.2f} · "
+                    f"Phonetic match: {lasa.phonetic_match} — {lasa.note}"
+                )
 
         if result.guardrails.catalog_lasa_warnings:
             with st.expander(
-                f"External ISMP Dispensing Look-Alike Warnings ({len(result.guardrails.catalog_lasa_warnings)})",
+                f"External ISMP look-alike warnings ({len(result.guardrails.catalog_lasa_warnings)})",
+                icon=":material/notifications:",
                 expanded=False,
             ):
                 for warn in result.guardrails.catalog_lasa_warnings:
                     st.markdown(
                         f"- **{warn.drug_a}** may be confused with **{warn.drug_b}** "
-                        f"*(sim={warn.levenshtein_similarity:.2f})* — {warn.note}"
+                        f"*(similarity {warn.levenshtein_similarity:.2f})* — {warn.note}"
                     )
 
-    # Pairwise Severity & Risk Table
-    st.markdown("#### Pairwise Severity & Risk Breakdown")
-    pair_rows = [
-        {
-            "Drug Pair": f"{p.drug_a} + {p.drug_b}",
-            "Regime": p.regime_badge,
-            "P(DDI)": round(p.ddi_prob, 4),
-            "P(Minor)": round(p.severity_probs[0], 3),
-            "P(Moderate)": round(p.severity_probs[1], 3),
-            "P(Major)": round(p.severity_probs[2], 3),
-            "Severity Tier": p.severity_label,
-            "Risk Index": round(p.risk_index, 4),
-            "DDInter Reference": p.known_ddinter_severity or "—",
-            "Model Used": p.model_used,
-        }
-        for p in result.pair_analyses
-    ]
-    st.dataframe(pd.DataFrame(pair_rows), use_container_width=True, hide_index=True)
-
-    # Safer Alternative Swap Simulator
-    st.markdown("#### Safer Alternative Swap Simulator")
+    # Safer alternative swap simulator
+    st.header("Safer alternative swap simulator")
     if not result.recommendations:
         st.success(
-            "No Major DDI (Risk Index >= 0.45) or ATC Duplicate Therapy triggered automatic substitution for this regimen."
+            "No major DDI (risk index >= 0.45) or ATC duplicate therapy triggered automatic substitution.",
+            title="No substitution required",
+            icon=":material/check_circle:",
         )
-        return
+    else:
+        offending_drugs = list(result.recommendations.keys())
+        with st.container(border=True):
+            c_sel1, c_sel2 = st.columns(2)
+            with c_sel1:
+                selected_target = st.selectbox(
+                    "Offending drug to replace",
+                    options=offending_drugs,
+                    key="swap_target_drug",
+                )
+            recs = result.recommendations[selected_target]
+            rec_labels = [
+                (
+                    f"{rec.candidate_drug} ({rec.match_level}: {rec.shared_atc_code} · "
+                    f"Risk reduction {rec.delta_max_risk:+.3f})"
+                )
+                for rec in recs
+            ]
+            with c_sel2:
+                selected_rec_idx = st.selectbox(
+                    "Recommended safer ATC substitute",
+                    options=list(range(len(recs))),
+                    format_func=lambda i: rec_labels[i],
+                    key="swap_candidate_idx",
+                )
 
-    offending_drugs = list(result.recommendations.keys())
-    c_sel1, c_sel2 = st.columns(2)
-    with c_sel1:
-        selected_target = st.selectbox(
-            "Offending Drug to Replace",
-            options=offending_drugs,
-            key="swap_target_drug",
-        )
-    recs = result.recommendations[selected_target]
-    rec_labels = [
-        (
-            f"{rec.candidate_drug} ({rec.match_level}: {rec.shared_atc_code} | "
-            f"Delta Max Risk: {rec.delta_max_risk:+.3f})"
-        )
-        for rec in recs
-    ]
-    with c_sel2:
-        selected_rec_idx = st.selectbox(
-            "Recommended Safer ATC Substitute",
-            options=list(range(len(recs))),
-            format_func=lambda i: rec_labels[i],
-            key="swap_candidate_idx",
-        )
+            chosen_rec = recs[selected_rec_idx]
+            before_res, after_res = engine.simulate_swap(
+                drugs=result.drugs,
+                original_drug=selected_target,
+                replacement_drug=chosen_rec.candidate_drug,
+                model_mode=model_mode,
+            )
 
-    chosen_rec = recs[selected_rec_idx]
-    before_res, after_res = engine.simulate_swap(
-        drugs=result.drugs,
-        original_drug=selected_target,
-        replacement_drug=chosen_rec.candidate_drug,
-        model_mode=model_mode,
-    )
+            before_max = max(p.risk_index for p in before_res.pair_analyses)
+            before_mean = sum(p.risk_index for p in before_res.pair_analyses) / len(
+                before_res.pair_analyses
+            )
+            after_max = max(p.risk_index for p in after_res.pair_analyses)
+            after_mean = sum(p.risk_index for p in after_res.pair_analyses) / len(
+                after_res.pair_analyses
+            )
+            risk_change = after_max - before_max
 
-    before_max = max(p.risk_index for p in before_res.pair_analyses)
-    before_mean = sum(p.risk_index for p in before_res.pair_analyses) / len(before_res.pair_analyses)
-    after_max = max(p.risk_index for p in after_res.pair_analyses)
-    after_mean = sum(p.risk_index for p in after_res.pair_analyses) / len(after_res.pair_analyses)
-    delta_max = before_max - after_max
-    delta_mean = before_mean - after_mean
+            col_before, col_after = st.columns(2, gap="medium")
+            with col_before:
+                st.metric(
+                    "Before swap — max risk index",
+                    f"{before_max:.3f}",
+                    help=f"Original regimen: {' + '.join(before_res.drugs)}",
+                )
+                st.caption(
+                    f"Regimen: {' + '.join(before_res.drugs)} · "
+                    f"Mean risk: {before_mean:.3f} · "
+                    f"ATC duplicates: {len(before_res.guardrails.atc_duplicates)}"
+                )
+            with col_after:
+                st.metric(
+                    f"After swap ({selected_target} → {chosen_rec.candidate_drug})",
+                    f"{after_max:.3f}",
+                    delta=f"{risk_change:+.3f}",
+                    delta_color="inverse",
+                    help=f"Simulated regimen: {' + '.join(after_res.drugs)}",
+                )
+                st.caption(
+                    f"Regimen: {' + '.join(after_res.drugs)} · "
+                    f"Mean risk: {after_mean:.3f} · "
+                    f"ATC duplicates: {len(after_res.guardrails.atc_duplicates)}"
+                )
 
-    col_before, col_after = st.columns(2, gap="medium")
-    with col_before:
-        st.markdown(
-            f"""
-            <div class="imep-swap-card" style="border-left: 4px solid {COLOR_MAJOR};">
-              <div style="font-size:0.8rem;font-weight:600;color:#64748B;">BEFORE SWAP</div>
-              <div style="font-size:1rem;font-weight:700;margin:0.2rem 0;">
-                {html.escape(" + ".join(before_res.drugs))}
-              </div>
-              <div style="font-size:0.9rem;color:#0F172A;">
-                Max Risk Index: <b>{before_max:.3f}</b> &middot; Mean Risk: <b>{before_mean:.3f}</b><br>
-                ATC Duplicates: <b>{len(before_res.guardrails.atc_duplicates)}</b>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+            st.info(
+                chosen_rec.clinical_note,
+                title=f"Clinical guidance — {chosen_rec.candidate_drug}",
+                icon=":material/clinical_notes:",
+            )
 
-    with col_after:
-        after_accent = COLOR_SAFE if delta_max >= 0.0 and not chosen_rec.introduces_atc_duplicate else COLOR_MODERATE
-        st.markdown(
-            f"""
-            <div class="imep-swap-card" style="border-left: 4px solid {after_accent};">
-              <div style="font-size:0.8rem;font-weight:600;color:#64748B;">
-                AFTER SWAP ({html.escape(selected_target)} &rarr; {html.escape(chosen_rec.candidate_drug)})
-              </div>
-              <div style="font-size:1rem;font-weight:700;margin:0.2rem 0;">
-                {html.escape(" + ".join(after_res.drugs))}
-              </div>
-              <div style="font-size:0.9rem;color:#0F172A;">
-                Max Risk Index: <b>{after_max:.3f}</b>
-                (<span style="color:{after_accent};font-weight:600;">&Delta; {delta_max:+.3f}</span>) &middot;
-                Mean Risk: <b>{after_mean:.3f}</b> (&Delta; {delta_mean:+.3f})<br>
-                ATC Duplicates: <b>{len(after_res.guardrails.atc_duplicates)}</b>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        with st.expander(
+            f"All candidate substitutes ({len(recs)})",
+            icon=":material/swap_horiz:",
+            expanded=False,
+        ):
+            rec_table = pd.DataFrame(
+                [
+                    {
+                        "Candidate": r.candidate_drug,
+                        "Match level": r.match_level,
+                        "ATC code": r.shared_atc_code,
+                        "Original max risk": round(r.original_regimen_max_risk, 3),
+                        "New max risk": round(r.new_regimen_max_risk, 3),
+                        "Risk reduction": round(r.delta_max_risk, 3),
+                        "Introduces major DDI": r.introduces_major_ddi,
+                        "Introduces ATC dup": r.introduces_atc_duplicate,
+                        "Clinical note": r.clinical_note,
+                    }
+                    for r in recs
+                ]
+            )
+            st.dataframe(
+                rec_table,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Original max risk": st.column_config.NumberColumn(format="%.3f"),
+                    "New max risk": st.column_config.NumberColumn(format="%.3f"),
+                    "Risk reduction": st.column_config.NumberColumn(format="%+.3f"),
+                },
+                alt=f"Ranked safer ATC substitute candidates for replacing {selected_target} in the regimen.",
+            )
 
-    st.info(f"**Clinical Guidance ({chosen_rec.candidate_drug}):** {chosen_rec.clinical_note}")
-
-    rec_table = pd.DataFrame(
-        [
+    # Progressive disclosure: detailed pairwise breakdown table
+    with st.expander(
+        f"Pairwise risk breakdown ({len(result.pair_analyses)} pairs)",
+        icon=":material/table_chart:",
+        expanded=False,
+    ):
+        pair_rows = [
             {
-                "Candidate Substitute": r.candidate_drug,
-                "Match Level": r.match_level,
-                "ATC Code": r.shared_atc_code,
-                "Orig Max Risk": round(r.original_regimen_max_risk, 3),
-                "New Max Risk": round(r.new_regimen_max_risk, 3),
-                "Delta Max Risk": round(r.delta_max_risk, 3),
-                "Introduces Major DDI": r.introduces_major_ddi,
-                "Introduces ATC Dup": r.introduces_atc_duplicate,
-                "Clinical Note": r.clinical_note,
+                "Drug pair": f"{p.drug_a} + {p.drug_b}",
+                "Regime": p.regime_badge,
+                "P(DDI)": round(p.ddi_prob, 4),
+                "P(Minor)": round(p.severity_probs[0], 3),
+                "P(Moderate)": round(p.severity_probs[1], 3),
+                "P(Major)": round(p.severity_probs[2], 3),
+                "Severity tier": p.severity_label,
+                "Risk index": round(p.risk_index, 4),
+                "DDInter reference": p.known_ddinter_severity or "—",
+                "Model used": p.model_used,
             }
-            for r in recs
+            for p in result.pair_analyses
         ]
-    )
-    st.dataframe(rec_table, use_container_width=True, hide_index=True)
+        st.dataframe(
+            pd.DataFrame(pair_rows),
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "P(DDI)": st.column_config.NumberColumn(format="%.4f"),
+                "P(Minor)": st.column_config.NumberColumn(format="%.3f"),
+                "P(Moderate)": st.column_config.NumberColumn(format="%.3f"),
+                "P(Major)": st.column_config.NumberColumn(format="%.3f"),
+                "Risk index": st.column_config.ProgressColumn(
+                    min_value=0.0,
+                    max_value=1.0,
+                    format="%.3f",
+                ),
+            },
+            alt="Pairwise calibrated interaction probabilities, severity tier distributions, and composite risk indices.",
+        )
 
 
 def _render_tab_xai(engine: IMEPInferenceEngine, result: RegimenScreeningResult) -> None:
-    """Tab 2: RDKit 2D Substructure Explainability via TreeSHAP bitInfo or GATv2 attention."""
-    st.markdown("#### RDKit 2D Molecular Substructure Attribution")
+    """Tab 2: RDKit 2D substructure explainability via TreeSHAP bitInfo or GATv2 attention."""
+    st.subheader("RDKit 2D molecular substructure attribution")
     st.caption(
-        "Traces positive model attribution mass (XGBoost TreeSHAP Morgan bitInfo or Siamese GATv2 "
-        "node attention) back onto exact RDKit atomic environments (amber = moderate, crimson = highest contribution)."
+        "Traces positive attribution mass (XGBoost TreeSHAP Morgan bitInfo or Siamese GATv2 node attention) "
+        "onto exact RDKit atomic environments (amber = moderate, crimson = highest contribution)."
     )
 
     pair_options = result.pair_analyses
     pair_labels = [
-        f"{p.drug_a} + {p.drug_b} — {p.severity_label} (Risk={p.risk_index:.3f}, {p.regime_badge})"
+        f"{p.drug_a} + {p.drug_b} — {p.severity_label} (Risk {p.risk_index:.3f}, {p.regime_badge})"
         for p in pair_options
     ]
-    col_p, col_m = st.columns([1.4, 1.0])
+    col_p, col_m = st.columns([1.4, 1.0], vertical_alignment="bottom")
     with col_p:
         selected_idx = st.selectbox(
-            "Select Drug Pair to Explain",
+            "Drug pair",
             options=list(range(len(pair_options))),
             format_func=lambda i: pair_labels[i],
             key="xai_pair_idx",
         )
     with col_m:
-        method_choice = st.radio(
-            "Attribution Method",
-            options=["XGBoost TreeSHAP (bitInfo)", "Siamese GATv2 Node Attention"],
-            horizontal=True,
+        method_choice = st.segmented_control(
+            "Attribution method",
+            options=["XGBoost TreeSHAP", "Siamese GATv2 attention"],
+            default="XGBoost TreeSHAP",
+            required=True,
             key="xai_method_choice",
         )
 
     selected_pair: PairAnalysis = pair_options[selected_idx]
-    method_key = "shap" if "TreeSHAP" in method_choice else "gatv2"
+    method_key = "shap" if method_choice == "XGBoost TreeSHAP" else "gatv2"
     explanation = engine.explain_pair(selected_pair.drug_a, selected_pair.drug_b, method=method_key)
 
-    st.markdown(
-        f"**Active Renderer:** `{explanation.method}` &middot; "
-        f"**Pair Risk Index:** `{selected_pair.risk_index:.3f}` &middot; "
-        f"**Calibrated P(DDI):** `{selected_pair.ddi_prob:.3f}`"
+    st.caption(
+        f"Active renderer: {explanation.method} · "
+        f"Pair risk index: {selected_pair.risk_index:.3f} · "
+        f"Calibrated P(DDI): {selected_pair.ddi_prob:.3f}"
     )
     if explanation.method == "Fingerprint-Overlap":
         st.info(
-            "Trained model weights for the selected XAI backend are not present in `artifacts/models/`; "
-            "displaying symmetric RDKit ECFP4 substructure overlap highlighting as a fallback."
+            "Trained model weights for the selected XAI backend are not present in artifacts/models/; "
+            "displaying symmetric RDKit ECFP4 substructure overlap highlighting as a fallback.",
+            title="Fallback overlap renderer",
+            icon=":material/info:",
         )
 
     col_a, col_b = st.columns(2, gap="large")
     for col, sub_attr in ((col_a, explanation.drug_a), (col_b, explanation.drug_b)):
         with col:
             _render_svg_card(sub_attr.drug_name, sub_attr.canonical_smiles, sub_attr.svg)
-            if sub_attr.top_bits:
-                bits_df = pd.DataFrame(
-                    [
-                        {"Morgan ECFP4 Bit": int(bit_id), "Attribution Weight": round(float(score), 5)}
-                        for bit_id, score in sub_attr.top_bits[:8]
-                    ]
-                )
-                st.markdown(f"Top Contributing Morgan Bits — **{sub_attr.drug_name}**")
-                st.dataframe(bits_df, use_container_width=True, hide_index=True)
-            else:
-                top_atoms = sorted(
-                    sub_attr.atom_weights.items(), key=lambda kv: (-kv[1], kv[0])
-                )[:8]
-                atoms_df = pd.DataFrame(
-                    [
-                        {"Atom Index": int(a_idx), "Normalized Attention": round(float(w), 4)}
-                        for a_idx, w in top_atoms
-                    ]
-                )
-                st.markdown(f"Top Attended Atoms — **{sub_attr.drug_name}**")
-                st.dataframe(atoms_df, use_container_width=True, hide_index=True)
+            with st.expander(
+                f"Top contributing substructure bits / atom weights — {sub_attr.drug_name}",
+                icon=":material/tune:",
+                expanded=False,
+            ):
+                if sub_attr.top_bits:
+                    bits_df = pd.DataFrame(
+                        [
+                            {
+                                "Morgan ECFP4 bit": int(bit_id),
+                                "Attribution weight": round(float(score), 5),
+                            }
+                            for bit_id, score in sub_attr.top_bits[:8]
+                        ]
+                    )
+                    st.dataframe(
+                        bits_df,
+                        width="stretch",
+                        hide_index=True,
+                        alt=f"Top Morgan ECFP4 bit attribution weights for {sub_attr.drug_name}.",
+                    )
+                else:
+                    top_atoms = sorted(
+                        sub_attr.atom_weights.items(), key=lambda kv: (-kv[1], kv[0])
+                    )[:8]
+                    atoms_df = pd.DataFrame(
+                        [
+                            {
+                                "Atom index": int(a_idx),
+                                "Normalized attention": round(float(w), 4),
+                            }
+                            for a_idx, w in top_atoms
+                        ]
+                    )
+                    st.dataframe(
+                        atoms_df,
+                        width="stretch",
+                        hide_index=True,
+                        alt=f"Top attended atom indices and normalized GATv2 attention weights for {sub_attr.drug_name}.",
+                    )
 
 
-def _render_tab_benchmarks() -> None:
-    """Tab 3: Dynamic S0/S1/S2 Benchmarks, Calibration Drift, Ablations, PyTDC, and Error Analysis."""
-    st.markdown("#### Leakage-Free $S_0 / S_1 / S_2$ Evaluation & Calibration Audit")
-    st.caption(
-        "All charts load dynamically from exported Kaggle GPU benchmark artifacts in `artifacts/`."
-    )
+def _render_tab_benchmarks(*, force_light: bool) -> None:
+    """Tab 3: Dynamic S0/S1/S2 benchmarks, calibration audit, ablations, PyTDC, and error analysis."""
+    st.subheader("Leakage-free S0/S1/S2 evaluation and calibration audit")
+    st.caption("All charts and tables load dynamically from exported Kaggle GPU benchmark artifacts.")
 
     eda_stats = _load_json_artifact(str(ARTIFACTS_DIR / "eda_stats.json"))
     bench_df = _load_csv_artifact(str(ARTIFACTS_DIR / "benchmark_table.csv"))
@@ -705,80 +822,118 @@ def _render_tab_benchmarks() -> None:
 
     if not any([eda_stats, bench_df is not None, cal_audit, ablation, pytdc_bench, err_cases]):
         st.info(
-            "Benchmark artifacts have not been downloaded into `artifacts/` yet. "
-            "Run the Kaggle GPU pipeline (`kaggle_pipeline/run_pipeline.py`) and place exported files "
-            "into `artifacts/` to populate live S0/S1/S2 charts, calibration diagrams, and error cases."
+            "Benchmark artifacts have not been downloaded into artifacts/ yet. "
+            "Run the Kaggle GPU pipeline and place exported files into artifacts/ to populate live charts.",
+            title="Awaiting benchmark artifacts",
+            icon=":material/analytics:",
         )
         return
 
-    # 1. EDA Summary
-    if eda_stats:
-        st.markdown("##### 1. Dataset Coverage & Structural Diversity (DDInter)")
-        e1, e2, e3, e4 = st.columns(4)
-        with e1:
-            _render_kpi_card("Filtered DDI Pairs", f"{int(eda_stats.get('filtered_pairs', 0)):,}")
-        with e2:
-            _render_kpi_card("Catalog Drugs", f"{int(eda_stats.get('filtered_unique_drugs', 0)):,}")
-        with e3:
-            _render_kpi_card("SMILES Coverage", f"{float(eda_stats.get('smiles_coverage_pct', 0.0)):.1f}%")
-        with e4:
-            _render_kpi_card("Murcko Scaffolds", f"{int(eda_stats.get('unique_murcko_scaffolds', 0)):,}")
+    section = st.segmented_control(
+        "Audit section",
+        options=["Overview & S0–S2", "Calibration audit", "Ablations & PyTDC", "Error analysis"],
+        default="Overview & S0–S2",
+        required=True,
+        key="benchmark_section",
+        label_visibility="collapsed",
+    )
 
-    # 2. S0 / S1 / S2 Benchmark Table & Grouped Bar Charts
-    if bench_df is not None and not bench_df.empty:
-        st.markdown("##### 2. Multi-Paradigm $S_0 / S_1 / S_2$ Benchmark")
-        regimes = ["S0", "S1", "S2"]
-        palette = [COLOR_SAFE, COLOR_MODERATE, COLOR_MAJOR]
-
-        c_b1, c_b2 = st.columns(2)
-        with c_b1:
-            fig_auprc = go.Figure()
-            for reg, color in zip(regimes, palette, strict=True):
-                sub = bench_df[bench_df["regime"] == reg]
-                fig_auprc.add_trace(
-                    go.Bar(name=reg, x=sub["model"], y=sub["auprc"], marker_color=color)
+    if section == "Overview & S0–S2":
+        if eda_stats:
+            st.markdown("#### Dataset coverage and structural diversity (DDInter)")
+            e1, e2, e3, e4 = st.columns(4)
+            with e1:
+                st.metric(
+                    "Filtered DDI pairs",
+                    f"{int(eda_stats.get('filtered_pairs', 0)):,}",
+                    border=True,
                 )
-            fig_auprc.update_layout(
-                title="AUPRC across S0 (Warm), S1 (Half-Cold), S2 (Full-Cold)",
-                barmode="group",
-                yaxis={"range": [0.0, 1.02], "title": "AUPRC"},
-                height=360,
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
-            )
-            st.plotly_chart(fig_auprc, use_container_width=True)
+            with e2:
+                st.metric(
+                    "Catalog drugs",
+                    f"{int(eda_stats.get('filtered_unique_drugs', 0)):,}",
+                    border=True,
+                )
+            with e3:
+                st.metric(
+                    "SMILES coverage",
+                    f"{float(eda_stats.get('smiles_coverage_pct', 0.0)):.1f}%",
+                    border=True,
+                )
+            with e4:
+                st.metric(
+                    "Murcko scaffolds",
+                    f"{int(eda_stats.get('unique_murcko_scaffolds', 0)):,}",
+                    border=True,
+                )
 
-        with c_b2:
-            fig_rec = go.Figure()
-            for reg, color in zip(regimes, palette, strict=True):
-                sub = bench_df[bench_df["regime"] == reg]
-                fig_rec.add_trace(
-                    go.Bar(
-                        name=reg,
-                        x=sub["model"],
-                        y=sub["recall_at_5_fpr"],
-                        marker_color=color,
+        if bench_df is not None and not bench_df.empty:
+            st.markdown("#### Multi-paradigm S0/S1/S2 benchmark")
+            regimes = ["S0", "S1", "S2"]
+            palette = [COLOR_SAFE, COLOR_MODERATE, COLOR_MAJOR]
+
+            c_b1, c_b2 = st.columns(2)
+            with c_b1:
+                fig_auprc = go.Figure()
+                for reg, color in zip(regimes, palette, strict=True):
+                    sub = bench_df[bench_df["regime"] == reg]
+                    fig_auprc.add_trace(
+                        go.Bar(name=reg, x=sub["model"], y=sub["auprc"], marker_color=color)
                     )
+                fig_auprc.update_layout(
+                    title="AUPRC across S0 (warm), S1 (half-cold), S2 (full-cold)",
+                    barmode="group",
+                    yaxis={"range": [0.0, 1.02], "title": "AUPRC"},
+                    height=360,
                 )
-            fig_rec.update_layout(
-                title="Clinical Alert-Fatigue Metric: Recall @ 5% FPR",
-                barmode="group",
-                yaxis={"range": [0.0, 1.02], "title": "Recall @ 5% FPR"},
-                height=360,
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
+                st.plotly_chart(
+                    _apply_plotly_theme(fig_auprc, force_light=force_light),
+                    width="stretch",
+                    theme="streamlit",
+                    alt="Comparison of model AUPRC across S0 warm, S1 half-cold, and S2 full-cold evaluation splits.",
+                )
+
+            with c_b2:
+                fig_rec = go.Figure()
+                for reg, color in zip(regimes, palette, strict=True):
+                    sub = bench_df[bench_df["regime"] == reg]
+                    fig_rec.add_trace(
+                        go.Bar(
+                            name=reg,
+                            x=sub["model"],
+                            y=sub["recall_at_5_fpr"],
+                            marker_color=color,
+                        )
+                    )
+                fig_rec.update_layout(
+                    title="Clinical alert-fatigue metric: Recall @ 5% FPR",
+                    barmode="group",
+                    yaxis={"range": [0.0, 1.02], "title": "Recall @ 5% FPR"},
+                    height=360,
+                )
+                st.plotly_chart(
+                    _apply_plotly_theme(fig_rec, force_light=force_light),
+                    width="stretch",
+                    theme="streamlit",
+                    alt="Comparison of Recall at 5 percent false positive rate across models and S0 to S2 regimes.",
+                )
+
+            st.dataframe(
+                bench_df,
+                width="stretch",
+                hide_index=True,
+                alt="Full S0, S1, and S2 benchmark metrics table across all evaluated models.",
             )
-            st.plotly_chart(fig_rec, use_container_width=True)
 
-        st.dataframe(bench_df, use_container_width=True, hide_index=True)
-
-    # 3. Warm-vs-Cold Calibration Diagrams & ECE Drift
-    if cal_audit:
-        st.markdown("##### 3. Warm-vs-Cold ($S_0 \\to S_2$) Calibration & ECE Drift")
+    elif section == "Calibration audit":
+        if not cal_audit:
+            st.info("No calibration audit artifact found in artifacts/.")
+            return
+        st.markdown("#### Warm-vs-cold (S0 to S2) calibration and ECE drift")
         model_names = list(cal_audit.keys())
         default_idx = model_names.index("XGBoost") if "XGBoost" in model_names else 0
         sel_model = st.selectbox(
-            "Select Model for Calibration Reliability Diagrams",
+            "Model for calibration reliability diagrams",
             options=model_names,
             index=default_idx,
             key="cal_model_select",
@@ -793,7 +948,7 @@ def _render_tab_benchmarks() -> None:
                     x=[0, 1],
                     y=[0, 1],
                     mode="lines",
-                    name="Perfect Calibration",
+                    name="Perfect calibration",
                     line={"dash": "dash", "color": "#94A3B8"},
                 )
             )
@@ -822,21 +977,24 @@ def _render_tab_benchmarks() -> None:
                             )
                         )
             fig_rel.update_layout(
-                title=f"Reliability Diagrams — {sel_model}",
-                xaxis={"title": "Mean Predicted Confidence", "range": [0, 1]},
-                yaxis={"title": "Empirical Positive Fraction", "range": [0, 1]},
+                title=f"Reliability diagrams — {sel_model}",
+                xaxis={"title": "Mean predicted confidence", "range": [0, 1]},
+                yaxis={"title": "Empirical positive fraction", "range": [0, 1]},
                 height=370,
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
             )
-            st.plotly_chart(fig_rel, use_container_width=True)
+            st.plotly_chart(
+                _apply_plotly_theme(fig_rel, force_light=force_light),
+                width="stretch",
+                theme="streamlit",
+                alt=f"Raw and calibrated reliability curves for {sel_model} across S0, S1, and S2 splits.",
+            )
 
         with col_ece:
             ece_regimes = [r for r in ("S0", "S1", "S2") if r in splits_data]
             fig_ece = go.Figure()
             fig_ece.add_trace(
                 go.Bar(
-                    name="ECE (Raw)",
+                    name="ECE (raw)",
                     x=ece_regimes,
                     y=[splits_data[r].get("ece_raw", 0.0) for r in ece_regimes],
                     marker_color="#94A3B8",
@@ -844,93 +1002,121 @@ def _render_tab_benchmarks() -> None:
             )
             fig_ece.add_trace(
                 go.Bar(
-                    name="ECE (Calibrated)",
+                    name="ECE (calibrated)",
                     x=ece_regimes,
                     y=[splits_data[r].get("ece_cal", 0.0) for r in ece_regimes],
                     marker_color=COLOR_MINOR,
                 )
             )
             fig_ece.update_layout(
-                title=f"Calibration Drift (ECE) — {sel_model}",
+                title=f"Calibration drift (ECE) — {sel_model}",
                 barmode="group",
-                yaxis={"title": "Expected Calibration Error (lower is better)"},
+                yaxis={"title": "Expected calibration error (lower is better)"},
                 height=370,
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
             )
-            st.plotly_chart(fig_ece, use_container_width=True)
+            st.plotly_chart(
+                _apply_plotly_theme(fig_ece, force_light=force_light),
+                width="stretch",
+                theme="streamlit",
+                alt=f"Expected calibration error before and after calibration for {sel_model} across S0, S1, and S2.",
+            )
 
-    # 4. PU Negative Sampling Ablation
-    if ablation:
-        st.markdown("##### 4. PU Negative-Sampling Ablation (Uniform vs. Degree-Matched)")
-        abl_rows: list[dict[str, Any]] = []
-        for cfg_name, models_dict in ablation.items():
-            for mname, reg_dict in models_dict.items():
-                for reg, metrics in reg_dict.items():
-                    abl_rows.append(
-                        {
-                            "Sampling": cfg_name,
-                            "Model": mname,
-                            "Regime": reg,
-                            "AUPRC": metrics.get("auprc"),
-                            "AUROC": metrics.get("auroc"),
-                            "Recall@5%FPR": metrics.get("recall_at_5_fpr"),
-                        }
+    elif section == "Ablations & PyTDC":
+        if ablation:
+            st.markdown("#### PU negative-sampling ablation (uniform vs. degree-matched)")
+            abl_rows: list[dict[str, Any]] = []
+            for cfg_name, models_dict in ablation.items():
+                for mname, reg_dict in models_dict.items():
+                    for reg, metrics in reg_dict.items():
+                        abl_rows.append(
+                            {
+                                "Sampling": cfg_name,
+                                "Model": mname,
+                                "Regime": reg,
+                                "AUPRC": metrics.get("auprc"),
+                                "AUROC": metrics.get("auroc"),
+                                "Recall@5%FPR": metrics.get("recall_at_5_fpr"),
+                            }
+                        )
+            if abl_rows:
+                abl_df = pd.DataFrame(abl_rows)
+                fig_abl = go.Figure()
+                for cfg_name, color in (
+                    ("uniform_1to1", COLOR_MINOR),
+                    ("uniform_1to3", COLOR_MODERATE),
+                    ("degree_matched_1to1", COLOR_SAFE),
+                ):
+                    sub = abl_df[(abl_df["Sampling"] == cfg_name) & (abl_df["Model"] == "XGBoost")]
+                    if not sub.empty:
+                        fig_abl.add_trace(
+                            go.Bar(
+                                name=f"XGBoost ({cfg_name})",
+                                x=sub["Regime"],
+                                y=sub["AUPRC"],
+                                marker_color=color,
+                            )
+                        )
+                fig_abl.update_layout(
+                    title="XGBoost AUPRC sensitivity across PU negative-sampling regimes",
+                    barmode="group",
+                    yaxis={"range": [0, 1.02], "title": "AUPRC"},
+                    height=340,
+                )
+                st.plotly_chart(
+                    _apply_plotly_theme(fig_abl, force_light=force_light),
+                    width="stretch",
+                    theme="streamlit",
+                    alt="XGBoost AUPRC sensitivity comparing uniform and degree-matched PU negative sampling.",
+                )
+                st.dataframe(
+                    abl_df,
+                    width="stretch",
+                    hide_index=True,
+                    alt="PU negative-sampling ablation metrics across models and S0 to S2 regimes.",
+                )
+
+        if pytdc_bench:
+            st.markdown("#### Secondary external benchmark: PyTDC DrugBank DDI")
+            if pytdc_bench.get("status") == "failed":
+                st.warning(
+                    f"PyTDC secondary benchmark did not complete: {pytdc_bench.get('error')}",
+                    title="PyTDC benchmark incomplete",
+                    icon=":material/warning:",
+                )
+            else:
+                st.caption(
+                    f"Dataset: {pytdc_bench.get('dataset', 'PyTDC DrugBank')} · "
+                    f"Drugs: {pytdc_bench.get('n_drugs', 0):,} · "
+                    f"Positive pairs: {pytdc_bench.get('n_positive_pairs', 0):,}"
+                )
+                pytdc_rows = [
+                    {"Model": mname, "Regime": reg, **metrics}
+                    for mname, reg_map in pytdc_bench.get("models", {}).items()
+                    for reg, metrics in reg_map.items()
+                ]
+                if pytdc_rows:
+                    st.dataframe(
+                        pd.DataFrame(pytdc_rows),
+                        width="stretch",
+                        hide_index=True,
+                        alt="External validation metrics on the PyTDC DrugBank DDI benchmark.",
                     )
-        if abl_rows:
-            abl_df = pd.DataFrame(abl_rows)
-            fig_abl = go.Figure()
-            for cfg_name, color in (
-                ("uniform_1to1", COLOR_MINOR),
-                ("uniform_1to3", COLOR_MODERATE),
-                ("degree_matched_1to1", COLOR_SAFE),
-            ):
-                sub = abl_df[(abl_df["Sampling"] == cfg_name) & (abl_df["Model"] == "XGBoost")]
-                if not sub.empty:
-                    fig_abl.add_trace(
-                        go.Bar(name=f"XGBoost ({cfg_name})", x=sub["Regime"], y=sub["AUPRC"], marker_color=color)
-                    )
-            fig_abl.update_layout(
-                title="XGBoost AUPRC Sensitivity Across PU Negative-Sampling Regimes",
-                barmode="group",
-                yaxis={"range": [0, 1.02], "title": "AUPRC"},
-                height=340,
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#FFFFFF",
-            )
-            st.plotly_chart(fig_abl, use_container_width=True)
-            st.dataframe(abl_df, use_container_width=True, hide_index=True)
 
-    # 5. Secondary PyTDC DrugBank DDI Benchmark
-    if pytdc_bench:
-        st.markdown("##### 5. Secondary External Benchmark: PyTDC DrugBank DDI")
-        if pytdc_bench.get("status") == "failed":
-            st.warning(f"PyTDC secondary benchmark did not complete: {pytdc_bench.get('error')}")
-        else:
-            st.caption(
-                f"Dataset: {pytdc_bench.get('dataset', 'PyTDC DrugBank')} | "
-                f"Drugs: {pytdc_bench.get('n_drugs', 0):,} | "
-                f"Positive Pairs: {pytdc_bench.get('n_positive_pairs', 0):,}"
-            )
-            pytdc_rows = [
-                {"Model": mname, "Regime": reg, **metrics}
-                for mname, reg_map in pytdc_bench.get("models", {}).items()
-                for reg, metrics in reg_map.items()
-            ]
-            if pytdc_rows:
-                st.dataframe(pd.DataFrame(pytdc_rows), use_container_width=True, hide_index=True)
-
-    # 6. 10-Case S1/S2 Error Analysis Inspector
-    if err_cases:
-        st.markdown("##### 6. 10-Case $S_1 / S_2$ Failure Analysis Inspector (5 FP + 5 FN)")
-        err_split = st.radio(
-            "Inspect Cold-Start Split",
-            options=[s for s in ("S1", "S2") if s in err_cases],
-            horizontal=True,
-            key="err_split_radio",
+    elif section == "Error analysis":
+        if not err_cases:
+            st.info("No S1/S2 error analysis artifact found in artifacts/.")
+            return
+        st.markdown("#### 10-case S1/S2 failure analysis inspector (5 FP + 5 FN)")
+        split_options = [s for s in ("S1", "S2") if s in err_cases]
+        err_split = st.segmented_control(
+            "Cold-start split",
+            options=split_options,
+            default=split_options[0],
+            required=True,
+            key="err_split_control",
         )
         split_cases = err_cases.get(err_split, {})
-        sub_fp, sub_fn = st.tabs(["Top 5 False Positives", "Top 5 False Negatives"])
+        sub_fp, sub_fn = st.tabs(["Top 5 false positives", "Top 5 false negatives"])
 
         for sub_tab, bucket_key in ((sub_fp, "false_positives"), (sub_fn, "false_negatives")):
             with sub_tab:
@@ -943,26 +1129,32 @@ def _render_tab_benchmarks() -> None:
                         {
                             "Drug A": it.get("drug_a"),
                             "Drug B": it.get("drug_b"),
-                            "Pred Prob": round(float(it.get("predicted_prob", 0.0)), 4),
-                            "True Label": it.get("label"),
-                            "True Severity": it.get("severity_label", "None"),
+                            "Pred prob": round(float(it.get("predicted_prob", 0.0)), 4),
+                            "True label": it.get("label"),
+                            "True severity": it.get("severity_label", "None"),
                             "Tanimoto": it.get("tanimoto"),
-                            "Train Deg A": it.get("train_deg_a"),
-                            "Train Deg B": it.get("train_deg_b"),
+                            "Train deg A": it.get("train_deg_a"),
+                            "Train deg B": it.get("train_deg_b"),
                         }
                         for it in items
                     ]
                 )
-                st.dataframe(err_df, use_container_width=True, hide_index=True)
+                bucket_label = "false positive" if bucket_key == "false_positives" else "false negative"
+                st.dataframe(
+                    err_df,
+                    width="stretch",
+                    hide_index=True,
+                    alt=f"Top {bucket_label} cases in the {err_split} cold-start split with Tanimoto similarity and node degrees.",
+                )
 
                 case_labels = [
                     f"{it.get('drug_a')} + {it.get('drug_b')} (p={float(it.get('predicted_prob', 0.0)):.3f})"
                     for it in items
                 ]
                 chosen_i = st.selectbox(
-                    "Preview Molecular Structures",
+                    "Preview molecular structures",
                     options=list(range(len(items))),
-                    format_func=lambda i: case_labels[i],
+                    format_func=lambda i, labels=case_labels: labels[i],
                     key=f"err_preview_{err_split}_{bucket_key}",
                 )
                 chosen_case = items[chosen_i]
@@ -975,114 +1167,191 @@ def _render_tab_benchmarks() -> None:
                             str(chosen_case.get("drug_a")),
                             str(smi_a),
                             render_highlighted_svg(str(smi_a), {}, width=360, height=230),
-                            height=255,
                         )
                     with cb:
                         _render_svg_card(
                             str(chosen_case.get("drug_b")),
                             str(smi_b),
                             render_highlighted_svg(str(smi_b), {}, width=360, height=230),
-                            height=255,
                         )
+
+
+def _on_scenario_change() -> None:
+    """Sync the regimen multiselect when the user clicks a sidebar demo scenario pill."""
+    chosen = st.session_state.get("active_scenario")
+    if chosen in SCENARIO_SPECS:
+        preset_key, _ = SCENARIO_SPECS[chosen]
+        st.session_state["selected_drugs"] = list(CLINICAL_PRESETS[preset_key]["drugs"])
+
+
+def _on_regimen_change() -> None:
+    """Sync the scenario pill selection when the user manually edits the medication list."""
+    current_set = set(st.session_state.get("selected_drugs", []))
+    matched: str | None = None
+    for short_label, (preset_key, _) in SCENARIO_SPECS.items():
+        if set(CLINICAL_PRESETS[preset_key]["drugs"]) == current_set:
+            matched = short_label
+            break
+    st.session_state["active_scenario"] = matched
+
+
+def _on_reset_regimen() -> None:
+    """Reset the active regimen back to the default Warfarin + Aspirin demo scenario."""
+    st.session_state["active_scenario"] = "Warfarin + Aspirin"
+    st.session_state["selected_drugs"] = ["Warfarin", "Aspirin"]
 
 
 def main() -> None:
     """Entry point for the IMEP Streamlit clinical decision-support application."""
     st.set_page_config(
-        page_title="IMEP — Intelligent Medication Error Prevention",
-        page_icon="⚕️",
+        page_title="IMEP — Medication Error Prevention",
+        page_icon=":material/medication:",
         layout="wide",
         initial_sidebar_state="expanded",
     )
-    st.markdown(CLINICAL_CSS, unsafe_allow_html=True)
 
     engine = load_engine()
+    available = engine.available_drugs()
 
-    # Initialize session state defaults cleanly
+    # Initialize session state cleanly in one place before instantiating widgets
     if "selected_drugs" not in st.session_state:
         st.session_state["selected_drugs"] = ["Warfarin", "Aspirin"]
+    else:
+        st.session_state["selected_drugs"] = [
+            d for d in st.session_state["selected_drugs"] if d in available
+        ]
+    if "active_scenario" not in st.session_state:
+        st.session_state["active_scenario"] = "Warfarin + Aspirin"
 
-    # Sidebar: Clinical Presets, Regimen Selector, Custom SMILES, Model Mode
+    # Top header row with inline academic badge/disclaimer popover + top-right theme switcher
+    header_left, header_right = st.columns([4.2, 1.3], vertical_alignment="center")
+    with header_left:
+        st.title("Medication error prevention")
+        st.caption(
+            "Severity-aware DDI prediction, WHO ATC duplicate-therapy and ISMP LASA guardrails, "
+            "safer-alternative swap simulation, and RDKit substructure XAI."
+        )
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.badge("Academic prototype", color="orange", icon=":material/science:")
+            with st.popover("Disclaimer", icon=":material/info:"):
+                st.markdown(DISCLAIMER_TEXT)
+
+    with header_right:
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            theme_mode = st.segmented_control(
+                "Theme",
+                options=["System", "Light"],
+                default="System",
+                required=True,
+                key="ui_theme_mode",
+                label_visibility="collapsed",
+            )
+
+    force_light = theme_mode == "Light"
+    if force_light:
+        st.html(LIGHT_THEME_OVERRIDE_HTML)
+
+    # Sidebar: Demo scenarios, prescription regimen, custom SMILES, and model configuration
     with st.sidebar:
-        st.markdown("### Clinical Presets")
-        st.caption("One-click scenarios from PRD Section 8:")
-        for preset_name, preset_meta in CLINICAL_PRESETS.items():
-            if st.button(preset_name, use_container_width=True, key=f"preset_{preset_name}"):
-                st.session_state["selected_drugs"] = list(preset_meta["drugs"])
+        st.subheader("Demo scenarios")
+        active_scenario = st.pills(
+            "Demo scenarios",
+            options=list(SCENARIO_SPECS.keys()),
+            selection_mode="single",
+            key="active_scenario",
+            on_change=_on_scenario_change,
+            label_visibility="collapsed",
+        )
+        if active_scenario in SCENARIO_SPECS:
+            _, scenario_caption = SCENARIO_SPECS[active_scenario]
+            st.caption(scenario_caption)
 
         st.divider()
-        st.markdown("### Prescription Regimen (2–5 Drugs)")
-        available = engine.available_drugs()
-        # Keep any previously selected drugs that exist in the catalog
-        valid_defaults = [d for d in st.session_state["selected_drugs"] if d in available]
+        st.subheader("Prescription regimen (2–5 drugs)")
         selected_drugs = st.multiselect(
-            "Select Medications",
+            "Medications",
             options=available,
-            default=valid_defaults,
             max_selections=5,
-            help="Choose 2 to 5 distinct medications to screen all pairwise interactions.",
+            key="selected_drugs",
+            on_change=_on_regimen_change,
+            help="Choose 2 to 5 distinct medications to screen all unordered drug pairs.",
         )
-        st.session_state["selected_drugs"] = selected_drugs
+        st.button(
+            "Reset",
+            icon=":material/restart_alt:",
+            on_click=_on_reset_regimen,
+            width="content",
+        )
 
-        with st.expander("Add Custom SMILES (Cold-Start S2)", expanded=False):
-            custom_name = st.text_input("Compound Name", placeholder="e.g., NovelNSAID-01")
-            custom_smiles = st.text_input("Canonical SMILES", placeholder="e.g., CC(=O)Oc1ccc(F)cc1C(=O)O")
-            if st.button("Register & Add to Regimen", use_container_width=True):
+        with st.expander("Add custom SMILES", icon=":material/science:", expanded=False):
+            if len(selected_drugs) >= 5:
+                st.warning(
+                    "Regimen already has 5 of 5 medications. Remove one before adding a custom compound."
+                )
+            custom_name = st.text_input("Compound name", placeholder="e.g., NovelNSAID-01")
+            custom_smiles = st.text_input(
+                "Canonical SMILES",
+                placeholder="e.g., CC(=O)Oc1ccc(F)cc1C(=O)O",
+            )
+            if st.button("Register and add", icon=":material/add:", width="stretch"):
                 try:
                     badge = engine.register_custom_smiles(custom_name, custom_smiles)
                     current = list(st.session_state["selected_drugs"])
-                    if badge.drug_name not in current and len(current) < 5:
+                    if badge.drug_name in current:
+                        st.toast(
+                            f"Updated {badge.drug_name} in catalog as unseen S2 drug.",
+                            icon=":material/check_circle:",
+                        )
+                        st.rerun()
+                    elif len(current) >= 5:
+                        st.warning(
+                            f"Registered {badge.drug_name} in catalog, but regimen already has 5 of 5 drugs. "
+                            "Remove one medication to add it."
+                        )
+                    else:
                         current.append(badge.drug_name)
                         st.session_state["selected_drugs"] = current
-                    st.success(f"Registered {badge.drug_name} as Unseen (S2).")
-                    st.rerun()
+                        st.session_state["active_scenario"] = None
+                        st.toast(
+                            f"Registered and added {badge.drug_name} as unseen S2 drug.",
+                            icon=":material/check_circle:",
+                        )
+                        st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
 
         st.divider()
-        st.markdown("### Model Configuration")
+        st.subheader("Model")
         model_mode = st.selectbox(
-            "Inference Model",
+            "Inference model",
             options=list(SUPPORTED_MODEL_MODES),
             index=SUPPORTED_MODEL_MODES.index(MODEL_MODE_HYBRID),
+            help="Choose the calibrated ML backend used to compute pairwise P(DDI) and severity tiers.",
         )
         loaded_flags = engine.loaded_models
         if engine.has_trained_models:
             active_list = [k for k, v in loaded_flags.items() if v]
             st.caption(f"Loaded artifacts: {', '.join(active_list)}")
         else:
-            st.caption("Runtime mode: Clinical Reference Fallback (awaiting trained Kaggle artifacts).")
+            st.caption("Runtime mode: clinical reference fallback.")
 
-    # Main Header + Prominent Academic Disclaimer Banner (visible on ALL tabs)
-    st.markdown(
-        """
-        <div class="imep-header">
-          <div class="imep-title">IMEP — Intelligent Medication Error Prevention</div>
-        </div>
-        <div class="imep-subtitle">
-          Severity-aware DDI prediction, WHO ATC duplicate-therapy &amp; ISMP LASA guardrails,
-          active safer-alternative swap simulation, and RDKit substructure explainability.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        f'<div class="imep-disclaimer"><strong>Disclaimer:</strong> {html.escape(DISCLAIMER_TEXT)}</div>',
-        unsafe_allow_html=True,
-    )
+        st.divider()
+        st.caption(DISCLAIMER_TEXT)
 
     tab1, tab2, tab3 = st.tabs(
         [
-            "1. Prescription Safety Screening & Swap Simulator",
-            "2. RDKit Substructure Explainability (XAI)",
-            "3. S0/S1/S2 Benchmarks, Calibration & Error Analysis",
+            ":material/shield: Safety screening",
+            ":material/biotech: Substructure XAI",
+            ":material/analytics: Benchmarks & audit",
         ]
     )
 
     screening_result: RegimenScreeningResult | None = None
     regimen_error: str | None = None
     if len(selected_drugs) < 2:
-        regimen_error = "Select at least **2** distinct medications (up to 5) in the sidebar or click a clinical preset."
+        regimen_error = (
+            "Select at least 2 distinct medications (up to 5) in the sidebar or pick a demo scenario."
+        )
     else:
         try:
             screening_result = engine.screen_regimen(
@@ -1095,18 +1364,31 @@ def main() -> None:
 
     with tab1:
         if regimen_error or screening_result is None:
-            st.warning(regimen_error or "Unable to screen regimen.")
+            st.warning(
+                regimen_error or "Unable to screen regimen.",
+                title="Regimen incomplete",
+                icon=":material/info:",
+            )
         else:
-            _render_tab_screening(engine, screening_result, model_mode=model_mode)
+            _render_tab_screening(
+                engine,
+                screening_result,
+                model_mode=model_mode,
+                force_light=force_light,
+            )
 
     with tab2:
         if regimen_error or screening_result is None:
-            st.warning(regimen_error or "Select 2 to 5 drugs to inspect substructure explanations.")
+            st.warning(
+                regimen_error or "Select 2 to 5 drugs to inspect substructure explanations.",
+                title="Regimen incomplete",
+                icon=":material/info:",
+            )
         else:
             _render_tab_xai(engine, screening_result)
 
     with tab3:
-        _render_tab_benchmarks()
+        _render_tab_benchmarks(force_light=force_light)
 
 
 if __name__ == "__main__":
