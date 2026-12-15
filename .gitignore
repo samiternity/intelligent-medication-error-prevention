@@ -1,0 +1,26 @@
+# Agent instructions (user requested gitignored)
+AGENTS.md
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Raw/temporary data caches (keep small curated JSONs and processed compact artifacts)
+data/raw/*.csv
+data/raw/*.zip
+data/raw/*.tsv
+data/cache/
+artifacts/kaggle_tmp/
+*.tmp
+.DS_Store
+.env
