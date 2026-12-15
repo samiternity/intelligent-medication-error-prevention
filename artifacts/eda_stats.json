@@ -1,0 +1,99 @@
+{
+  "raw_ddinter_pairs": 130422,
+  "raw_unique_drugs": 1902,
+  "smiles_resolved_drugs": 1282,
+  "smiles_coverage_pct": 67.4,
+  "atc_mapped_drugs": 1485,
+  "filtered_pairs": 78703,
+  "filtered_unique_drugs": 1267,
+  "unique_murcko_scaffolds": 811,
+  "severity_counts": {
+    "Moderate": 56845,
+    "Major": 17839,
+    "Minor": 4019
+  },
+  "degree_summary": {
+    "min": 0,
+    "median": 100.0,
+    "mean": 137.06988964792433,
+    "p90": 324.79999999999995,
+    "max": 733
+  },
+  "top_hub_drugs": [
+    {
+      "drug_name": "Ozanimod",
+      "degree": 733,
+      "atc_l4": "L04AE"
+    },
+    {
+      "drug_name": "Idelalisib",
+      "degree": 693,
+      "atc_l4": "L01EM"
+    },
+    {
+      "drug_name": "Tacrolimus",
+      "degree": 692,
+      "atc_l4": "D11AH|L04AD"
+    },
+    {
+      "drug_name": "Thalidomide",
+      "degree": 667,
+      "atc_l4": "L04AX"
+    },
+    {
+      "drug_name": "Dasatinib",
+      "degree": 637,
+      "atc_l4": "L01EA"
+    },
+    {
+      "drug_name": "Promethazine",
+      "degree": 636,
+      "atc_l4": "D04AA|R06AD"
+    },
+    {
+      "drug_name": "Nilotinib",
+      "degree": 634,
+      "atc_l4": "L01EA"
+    },
+    {
+      "drug_name": "Ceritinib",
+      "degree": 624,
+      "atc_l4": "L01ED"
+    },
+    {
+      "drug_name": "Dexamethasone",
+      "degree": 623,
+      "atc_l4": "A01AC|C05AA|D07AB|D07XB|D10AA|H02AB|R01AD|S01BA|S01CB|S02BA|S03BA"
+    },
+    {
+      "drug_name": "Cyclosporine",
+      "degree": 622,
+      "atc_l4": "L04AD|S01XA"
+    },
+    {
+      "drug_name": "Doxepin",
+      "degree": 615,
+      "atc_l4": "D04AX|N06AA"
+    },
+    {
+      "drug_name": "Clarithromycin",
+      "degree": 612,
+      "atc_l4": "J01FA"
+    },
+    {
+      "drug_name": "Rucaparib",
+      "degree": 586,
+      "atc_l4": "L01XK"
+    },
+    {
+      "drug_name": "Imatinib",
+      "degree": 580,
+      "atc_l4": "L01EA"
+    },
+    {
+      "drug_name": "Ribociclib",
+      "degree": 578,
+      "atc_l4": "L01EF"
+    }
+  ]
+}

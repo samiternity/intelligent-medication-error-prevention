@@ -1,0 +1,531 @@
+"""Clinical guardrails for ATC duplicate-therapy and ISMP LASA screening."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from metaphone import doublemetaphone
+from rapidfuzz import fuzz
+from rapidfuzz.distance import Levenshtein
+
+DEFAULT_ISMP_LASA_PATH: Path = (
+    Path(__file__).resolve().parent.parent / "data" / "raw" / "ismp_lasa_pairs.json"
+)
+
+DEFAULT_ATC_CLASS_DESCRIPTIONS: dict[str, str] = {
+    # Musculoskeletal / NSAIDs
+    "M01A": "Antiinflammatory and antirheumatic products, non-steroids",
+    "M01AB": "Acetic acid derivatives and related substances (NSAIDs)",
+    "M01AC": "Oxicams (NSAIDs)",
+    "M01AE": "Propionic acid derivatives (NSAIDs)",
+    "M01AH": "Coxibs (Selective COX-2 inhibitors)",
+    # Cardiovascular & Lipid-modifying
+    "C10A": "Lipid modifying agents, plain",
+    "C10AA": "HMG CoA reductase inhibitors (Statins)",
+    "C09A": "ACE inhibitors, plain",
+    "C09AA": "ACE inhibitors, plain",
+    "C09C": "Angiotensin II receptor blockers (ARBs), plain",
+    "C09CA": "Angiotensin II receptor blockers (ARBs), plain",
+    "C07A": "Beta blocking agents",
+    "C07AA": "Beta blocking agents, non-selective",
+    "C07AB": "Beta blocking agents, selective",
+    "C08C": "Selective calcium channel blockers with mainly vascular effects",
+    "C08CA": "Dihydropyridine derivatives (Calcium channel blockers)",
+    "C03A": "Low-ceiling diuretics, thiazides",
+    "C03AA": "Thiazides, plain",
+    "C03C": "High-ceiling diuretics",
+    "C03CA": "Sulfonamides, plain (Loop diuretics)",
+    "C02D": "Arteriolar smooth muscle, agents acting on",
+    "C02DB": "Hydrazinophthalazine derivatives",
+    # Blood & Antithrombotics
+    "B01A": "Antithrombotic agents",
+    "B01AA": "Vitamin K antagonists",
+    "B01AB": "Heparin group",
+    "B01AC": "Platelet aggregation inhibitors excl. heparin",
+    "B01AF": "Direct factor Xa inhibitors",
+    # Alimentary tract & Metabolism
+    "A02B": "Drugs for peptic ulcer and gastro-oesophageal reflux disease",
+    "A02BA": "H2-receptor antagonists",
+    "A02BC": "Proton pump inhibitors",
+    "A10B": "Blood glucose lowering drugs, excl. insulins",
+    "A10BA": "Biguanides",
+    "A10BB": "Sulfonylureas",
+    # Nervous system
+    "N02A": "Opioids",
+    "N02AA": "Natural opium alkaloids",
+    "N02AX": "Other opioids",
+    "N02B": "Other analgesics and antipyretics",
+    "N02BA": "Salicylic acid and derivatives",
+    "N02BE": "Anilides (Paracetamol/Acetaminophen)",
+    "N03A": "Antiepileptics",
+    "N03AX": "Other antiepileptics",
+    "N05A": "Antipsychotics",
+    "N05B": "Anxiolytics",
+    "N05BA": "Benzodiazepine derivatives (Anxiolytics)",
+    "N05BB": "Diphenylmethane derivatives (Anxiolytics)",
+    "N06A": "Antidepressants",
+    "N06AA": "Non-selective monoamine reuptake inhibitors (TCAs)",
+    "N06AB": "Selective serotonin reuptake inhibitors (SSRIs)",
+    "N06AX": "Other antidepressants",
+    # Antiinfectives, Hormones, Respiratory
+    "J01C": "Beta-lactam antibacterials, penicillins",
+    "J01CA": "Penicillins with extended spectrum",
+    "J01F": "Macrolides, lincosamides and streptogramins",
+    "J01FA": "Macrolides",
+    "J01M": "Quinolone antibacterials",
+    "J01MA": "Fluoroquinolones",
+    "H02A": "Corticosteroids for systemic use, plain",
+    "H02AB": "Glucocorticoids",
+    "R06A": "Antihistamines for systemic use",
+    "R06AE": "Piperazine derivatives (Antihistamines)",
+    "R06AX": "Other antihistamines for systemic use",
+}
+
+
+@dataclass(frozen=True)
+class ATCDuplicateAlert:
+    """Alert for two distinct drugs sharing an ATC Level-4 or Level-3 subgroup."""
+
+    drug_a: str
+    drug_b: str
+    shared_code: str
+    level: int
+    class_description: str
+    severity: str
+
+
+@dataclass(frozen=True)
+class LASAAlert:
+    """Alert for Look-Alike Sound-Alike (LASA) dispensing confusion risk."""
+
+    drug_a: str
+    drug_b: str
+    ismp_listed: bool
+    phonetic_match: bool
+    levenshtein_similarity: float
+    composite_score: float
+    risk_tier: str
+    note: str
+
+
+@dataclass(frozen=True)
+class GuardrailReport:
+    """Unified clinical guardrail screening report for a medication Regimen."""
+
+    atc_duplicates: list[ATCDuplicateAlert]
+    lasa_alerts: list[LASAAlert]
+    catalog_lasa_warnings: list[LASAAlert]
+
+
+def _deduplicate_drugs(drugs: list[str]) -> list[str]:
+    """Deduplicate drug names case-insensitively and return in deterministic order."""
+    canonical_by_key: dict[str, str] = {}
+    for raw_name in drugs:
+        cleaned = raw_name.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in canonical_by_key:
+            canonical_by_key[key] = cleaned
+    return [canonical_by_key[key] for key in sorted(canonical_by_key)]
+
+
+def _canonical_pair(drug_a: str, drug_b: str) -> tuple[str, str]:
+    """Order an unordered drug pair deterministically as (min, max)."""
+    if (drug_a.lower(), drug_a) <= (drug_b.lower(), drug_b):
+        return (drug_a, drug_b)
+    return (drug_b, drug_a)
+
+
+def _extract_atc_prefixes(codes: list[str], prefix_len: int) -> set[str]:
+    """Extract normalized uppercase ATC prefixes of exact length `prefix_len`."""
+    prefixes: set[str] = set()
+    for code in codes:
+        cleaned = code.strip().upper()
+        if len(cleaned) >= prefix_len:
+            prefixes.add(cleaned[:prefix_len])
+    return prefixes
+
+
+def load_ismp_lasa_pairs(json_path: Path | None = None) -> list[dict[str, str]]:
+    """Load curated ISMP Confused Drug Name pairs from JSON.
+
+    Args:
+        json_path: Optional override path to a JSON file containing a list of
+            `{"drug_a", "drug_b", "risk_note"}` objects.
+
+    Returns:
+        Validated list of ISMP LASA pair dictionaries.
+    """
+    path = json_path if json_path is not None else DEFAULT_ISMP_LASA_PATH
+    with path.open("r", encoding="utf-8") as handle:
+        raw_data = json.load(handle)
+
+    if not isinstance(raw_data, list):
+        raise ValueError(f"Expected a JSON list of ISMP LASA pairs in {path}")
+
+    validated: list[dict[str, str]] = []
+    required_keys = {"drug_a", "drug_b", "risk_note"}
+    for idx, item in enumerate(raw_data):
+        if not isinstance(item, dict) or not required_keys.issubset(item.keys()):
+            raise ValueError(
+                f"Invalid ISMP LASA entry at index {idx} in {path}: "
+                "must contain 'drug_a', 'drug_b', and 'risk_note'"
+            )
+        validated.append(
+            {
+                "drug_a": str(item["drug_a"]).strip(),
+                "drug_b": str(item["drug_b"]).strip(),
+                "risk_note": str(item["risk_note"]).strip(),
+            }
+        )
+    return validated
+
+
+def check_atc_duplicates(
+    drugs: list[str],
+    atc_lookup: dict[str, list[str]],
+    class_descriptions: dict[str, str] | None = None,
+) -> list[ATCDuplicateAlert]:
+    """Detect WHO ATC Level-4 (chemical) and Level-3 (pharmacological) duplicate therapy.
+
+    Checks all unordered pairs of distinct drugs in the regimen. Prefers ATC Level-4
+    (5-character prefix, `"High"` severity) over Level-3 (4-character prefix, `"Moderate"`
+    severity) so that a drug pair is never double-reported across levels.
+
+    Args:
+        drugs: List of prescribed medication names in the Regimen.
+        atc_lookup: Mapping of drug name to list of WHO ATC codes.
+        class_descriptions: Optional mapping of ATC prefix codes to human-readable names,
+            merged on top of built-in clinical descriptions.
+
+    Returns:
+        Deterministically sorted list of `ATCDuplicateAlert` findings.
+    """
+    unique_drugs = _deduplicate_drugs(drugs)
+    normalized_lookup: dict[str, list[str]] = {
+        name.strip().lower(): list(codes) for name, codes in atc_lookup.items()
+    }
+
+    descriptions: dict[str, str] = dict(DEFAULT_ATC_CLASS_DESCRIPTIONS)
+    if class_descriptions:
+        for code, desc in class_descriptions.items():
+            descriptions[code.strip().upper()] = desc.strip()
+
+    alerts: list[ATCDuplicateAlert] = []
+    for i in range(len(unique_drugs)):
+        for j in range(i + 1, len(unique_drugs)):
+            drug_a, drug_b = _canonical_pair(unique_drugs[i], unique_drugs[j])
+            codes_a = normalized_lookup.get(drug_a.lower(), [])
+            codes_b = normalized_lookup.get(drug_b.lower(), [])
+            if not codes_a or not codes_b:
+                continue
+
+            shared_l4 = sorted(
+                _extract_atc_prefixes(codes_a, 5) & _extract_atc_prefixes(codes_b, 5)
+            )
+            if shared_l4:
+                code = next(
+                    (c for c in shared_l4 if c in DEFAULT_ATC_CLASS_DESCRIPTIONS),
+                    next((c for c in shared_l4 if c in descriptions), shared_l4[0]),
+                )
+                desc = descriptions.get(code, f"ATC Level-4 chemical subgroup ({code})")
+                alerts.append(
+                    ATCDuplicateAlert(
+                        drug_a=drug_a,
+                        drug_b=drug_b,
+                        shared_code=code,
+                        level=4,
+                        class_description=desc,
+                        severity="High",
+                    )
+                )
+                continue
+
+            shared_l3 = sorted(
+                _extract_atc_prefixes(codes_a, 4) & _extract_atc_prefixes(codes_b, 4)
+            )
+            if shared_l3:
+                code = next(
+                    (c for c in shared_l3 if c in DEFAULT_ATC_CLASS_DESCRIPTIONS),
+                    next((c for c in shared_l3 if c in descriptions), shared_l3[0]),
+                )
+                desc = descriptions.get(code, f"ATC Level-3 pharmacological subgroup ({code})")
+                alerts.append(
+                    ATCDuplicateAlert(
+                        drug_a=drug_a,
+                        drug_b=drug_b,
+                        shared_code=code,
+                        level=3,
+                        class_description=desc,
+                        severity="Moderate",
+                    )
+                )
+
+    alerts.sort(
+        key=lambda alert: (
+            -alert.level,
+            alert.shared_code,
+            alert.drug_a.lower(),
+            alert.drug_b.lower(),
+        )
+    )
+    return alerts
+
+
+# Deterministic clinical pharmacological class contraindications (ATC Level-4 pairs).
+ATC_CLASS_CONTRAINDICATIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("C01DA", "G04BE"): (
+        "Major",
+        "Absolute contraindication: organic nitrates (C01DA) + PDE5 inhibitors (G04BE) cause severe hypotension via synergistic cGMP accumulation.",
+    ),
+    ("B01AA", "N02BA"): (
+        "Major",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + salicylates (N02BA) have additive anticoagulant and antiplatelet effects.",
+    ),
+    ("B01AA", "B01AC"): (
+        "Major",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + platelet aggregation inhibitors (B01AC).",
+    ),
+}
+
+
+def check_atc_class_contraindication(
+    atc_codes_a: list[str] | tuple[str, ...],
+    atc_codes_b: list[str] | tuple[str, ...],
+) -> tuple[str, str] | None:
+    """Return `(severity, clinical_note)` if two drugs trigger a deterministic ATC class contraindication."""
+    l4_a = _extract_atc_prefixes(atc_codes_a, 5)
+    l4_b = _extract_atc_prefixes(atc_codes_b, 5)
+    for ca in sorted(l4_a):
+        for cb in sorted(l4_b):
+            pair = (ca, cb) if ca <= cb else (cb, ca)
+            if pair in ATC_CLASS_CONTRAINDICATIONS:
+                return ATC_CLASS_CONTRAINDICATIONS[pair]
+    return None
+
+
+def compute_lasa_similarity(name_a: str, name_b: str) -> tuple[bool, float, float]:
+    """Compute strictly symmetric phonetic and orthographic LASA similarity metrics.
+
+    Uses Double Metaphone for phonetic equivalence/prefix overlap and RapidFuzz
+    normalized Levenshtein distance + ratio for orthographic similarity.
+
+    Args:
+        name_a: First medication name.
+        name_b: Second medication name.
+
+    Returns:
+        Tuple `(phonetic_match, levenshtein_similarity, composite_score)` where
+        similarity scores lie in `[0.0, 1.0]`.
+    """
+    a = name_a.strip().lower()
+    b = name_b.strip().lower()
+    if not a or not b:
+        return (False, 0.0, 0.0)
+
+    codes_a = [code for code in doublemetaphone(a) if code]
+    codes_b = [code for code in doublemetaphone(b) if code]
+
+    exact_phonetic = bool(set(codes_a) & set(codes_b))
+    prefix_phonetic = any(
+        (len(ca) >= 3 and len(cb) >= 3 and ca[:3] == cb[:3])
+        or (
+            len(ca) >= 2
+            and len(cb) >= 2
+            and ca[:2] == cb[:2]
+            and Levenshtein.normalized_similarity(ca, cb) >= 0.75
+        )
+        for ca in codes_a
+        for cb in codes_b
+    )
+    phonetic_match = exact_phonetic or prefix_phonetic
+
+    levenshtein_similarity = float(Levenshtein.normalized_similarity(a, b))
+    fuzz_similarity = float(fuzz.ratio(a, b) / 100.0)
+
+    max_phonetic_sim = max(
+        (float(Levenshtein.normalized_similarity(ca, cb)) for ca in codes_a for cb in codes_b),
+        default=0.0,
+    )
+    if exact_phonetic:
+        phonetic_score = 1.0
+    elif prefix_phonetic:
+        phonetic_score = max(0.85, max_phonetic_sim)
+    else:
+        phonetic_score = max_phonetic_sim
+
+    composite_score = float(
+        min(
+            1.0,
+            max(
+                0.0,
+                0.60 * levenshtein_similarity + 0.15 * fuzz_similarity + 0.25 * phonetic_score,
+            ),
+        )
+    )
+    return (phonetic_match, levenshtein_similarity, composite_score)
+
+
+def _index_ismp_pairs(
+    ismp_pairs: list[dict[str, str]],
+) -> tuple[dict[tuple[str, str], str], dict[str, list[tuple[str, str]]]]:
+    """Build unordered pair lookup and per-drug catalog counterpart index."""
+    pair_notes: dict[tuple[str, str], str] = {}
+    counterparts: dict[str, list[tuple[str, str]]] = {}
+
+    for entry in ismp_pairs:
+        drug_a = entry["drug_a"].strip()
+        drug_b = entry["drug_b"].strip()
+        note = entry["risk_note"].strip()
+        if not drug_a or not drug_b or drug_a.lower() == drug_b.lower():
+            continue
+
+        key = tuple(sorted((drug_a.lower(), drug_b.lower())))
+        pair_notes[(key[0], key[1])] = note
+        counterparts.setdefault(drug_a.lower(), []).append((drug_b, note))
+        counterparts.setdefault(drug_b.lower(), []).append((drug_a, note))
+
+    return pair_notes, counterparts
+
+
+def check_lasa_risks(
+    drugs: list[str],
+    ismp_pairs: list[dict[str, str]] | None = None,
+    similarity_threshold: float = 0.72,
+) -> tuple[list[LASAAlert], list[LASAAlert]]:
+    """Screen a regimen for intra-regimen LASA pairs and external ISMP catalog look-alikes.
+
+    Args:
+        drugs: List of prescribed medication names in the Regimen.
+        ismp_pairs: Optional curated ISMP pair list; defaults to `load_ismp_lasa_pairs()`.
+        similarity_threshold: Minimum composite similarity score required to flag a
+            non-ISMP pair within the regimen.
+
+    Returns:
+        Tuple `(regimen_lasa_alerts, catalog_lasa_warnings)`:
+        - `regimen_lasa_alerts`: Distinct drug pairs inside the regimen that are
+          ISMP-listed or exceed phonetic+orthographic confusion thresholds.
+        - `catalog_lasa_warnings`: Dispensing warnings pairing each entered drug with
+          its known ISMP look-alike counterparts not already present in the regimen.
+    """
+    unique_drugs = _deduplicate_drugs(drugs)
+    regimen_keys = {drug.lower() for drug in unique_drugs}
+    pairs_list = load_ismp_lasa_pairs() if ismp_pairs is None else ismp_pairs
+    pair_notes, counterparts = _index_ismp_pairs(pairs_list)
+
+    regimen_alerts: list[LASAAlert] = []
+    for i in range(len(unique_drugs)):
+        for j in range(i + 1, len(unique_drugs)):
+            drug_a, drug_b = _canonical_pair(unique_drugs[i], unique_drugs[j])
+            pair_key = (drug_a.lower(), drug_b.lower())
+            ismp_note = pair_notes.get(pair_key)
+            ismp_listed = ismp_note is not None
+
+            phonetic_match, lev_sim, composite = compute_lasa_similarity(drug_a, drug_b)
+            meets_threshold = composite >= similarity_threshold and (
+                phonetic_match or lev_sim >= similarity_threshold
+            )
+
+            if not (ismp_listed or meets_threshold):
+                continue
+
+            if ismp_listed or composite >= 0.80 or (phonetic_match and lev_sim >= similarity_threshold):
+                risk_tier = "High"
+            else:
+                risk_tier = "Moderate"
+
+            note = (
+                ismp_note
+                if ismp_note is not None
+                else (
+                    f"High phonetic/orthographic similarity "
+                    f"(Levenshtein={lev_sim:.2f}, phonetic_match={phonetic_match}) "
+                    "— verify drug name and clinical indication before dispensing."
+                )
+            )
+            regimen_alerts.append(
+                LASAAlert(
+                    drug_a=drug_a,
+                    drug_b=drug_b,
+                    ismp_listed=ismp_listed,
+                    phonetic_match=phonetic_match,
+                    levenshtein_similarity=lev_sim,
+                    composite_score=composite,
+                    risk_tier=risk_tier,
+                    note=note,
+                )
+            )
+
+    regimen_alerts.sort(
+        key=lambda alert: (
+            not alert.ismp_listed,
+            -alert.composite_score,
+            alert.drug_a.lower(),
+            alert.drug_b.lower(),
+        )
+    )
+
+    catalog_warnings: list[LASAAlert] = []
+    seen_warnings: set[tuple[str, str]] = set()
+    for drug in unique_drugs:
+        for counterpart, note in counterparts.get(drug.lower(), []):
+            if counterpart.lower() in regimen_keys:
+                continue
+            warn_key = (drug.lower(), counterpart.lower())
+            if warn_key in seen_warnings:
+                continue
+            seen_warnings.add(warn_key)
+
+            phonetic_match, lev_sim, composite = compute_lasa_similarity(drug, counterpart)
+            catalog_warnings.append(
+                LASAAlert(
+                    drug_a=drug,
+                    drug_b=counterpart,
+                    ismp_listed=True,
+                    phonetic_match=phonetic_match,
+                    levenshtein_similarity=lev_sim,
+                    composite_score=composite,
+                    risk_tier="High",
+                    note=note,
+                )
+            )
+
+    catalog_warnings.sort(key=lambda alert: (alert.drug_a.lower(), alert.drug_b.lower()))
+    return (regimen_alerts, catalog_warnings)
+
+
+def analyze_regimen_guardrails(
+    drugs: list[str],
+    atc_lookup: dict[str, list[str]],
+    class_descriptions: dict[str, str] | None = None,
+    ismp_pairs: list[dict[str, str]] | None = None,
+) -> GuardrailReport:
+    """Run all ATC duplicate-therapy and ISMP LASA guardrails for a medication Regimen.
+
+    Args:
+        drugs: Prescribed medications in the Regimen.
+        atc_lookup: Mapping from drug name to WHO ATC codes.
+        class_descriptions: Optional overrides/additions for ATC class labels.
+        ismp_pairs: Optional curated ISMP LASA pairs; defaults to repository dataset.
+
+    Returns:
+        `GuardrailReport` combining ATC duplicate alerts, intra-regimen LASA alerts,
+        and external ISMP dispensing catalog warnings.
+    """
+    atc_duplicates = check_atc_duplicates(
+        drugs=drugs,
+        atc_lookup=atc_lookup,
+        class_descriptions=class_descriptions,
+    )
+    regimen_lasa_alerts, catalog_lasa_warnings = check_lasa_risks(
+        drugs=drugs,
+        ismp_pairs=ismp_pairs,
+    )
+    return GuardrailReport(
+        atc_duplicates=atc_duplicates,
+        lasa_alerts=regimen_lasa_alerts,
+        catalog_lasa_warnings=catalog_lasa_warnings,
+    )

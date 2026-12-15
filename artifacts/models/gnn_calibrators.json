@@ -1,0 +1,56 @@
+{
+  "SiameseGIN": {
+    "platt": {
+      "method": "platt",
+      "coef": 0.5126807214643075,
+      "intercept": 0.43741985044831005,
+      "eps": 1e-06
+    },
+    "temperature": {
+      "method": "temperature",
+      "temperature": 2.1449733027619526,
+      "eps": 1e-06
+    },
+    "temperature_splits": {
+      "S0": {
+        "ece": 0.11087759228248165,
+        "brier_score": 0.11964581956959314
+      },
+      "S1": {
+        "ece": 0.10191355831432057,
+        "brier_score": 0.20268895463738804
+      },
+      "S2": {
+        "ece": 0.16819506381591742,
+        "brier_score": 0.2707257210445864
+      }
+    }
+  },
+  "SiameseGATv2": {
+    "platt": {
+      "method": "platt",
+      "coef": 0.6443094781117027,
+      "intercept": 0.3907172386697847,
+      "eps": 1e-06
+    },
+    "temperature": {
+      "method": "temperature",
+      "temperature": 1.7254834673550024,
+      "eps": 1e-06
+    },
+    "temperature_splits": {
+      "S0": {
+        "ece": 0.09242751208765582,
+        "brier_score": 0.1581275479754418
+      },
+      "S1": {
+        "ece": 0.09903405685900225,
+        "brier_score": 0.21096966534796197
+      },
+      "S2": {
+        "ece": 0.14984679234465687,
+        "brier_score": 0.2631608828269065
+      }
+    }
+  }
+}

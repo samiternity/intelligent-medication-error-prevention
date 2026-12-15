@@ -1,0 +1,18 @@
+{
+  "id": "samiternity/imep-gpu-training-pipeline",
+  "title": "IMEP GPU Training Pipeline",
+  "code_file": "run_pipeline.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "montassarba/drug-drug-interactions-database-ddinter",
+    "samiternity/imep-src-code"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
