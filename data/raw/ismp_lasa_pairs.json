@@ -1,0 +1,332 @@
+[
+  {
+    "drug_a": "Hydralazine",
+    "drug_b": "Hydroxyzine",
+    "risk_note": "Antihypertensive vs. antihistamine/anxiolytic — high risk of hypotension or sedation mix-up"
+  },
+  {
+    "drug_a": "Celebrex",
+    "drug_b": "Celexa",
+    "risk_note": "COX-2 inhibitor NSAID (celecoxib) vs. SSRI antidepressant (citalopram) — GI/cardiovascular vs. psychiatric dosing error"
+  },
+  {
+    "drug_a": "Celecoxib",
+    "drug_b": "Citalopram",
+    "risk_note": "COX-2 inhibitor NSAID vs. SSRI antidepressant — generic counterpart to Celebrex/Celexa confusion"
+  },
+  {
+    "drug_a": "Prednisone",
+    "drug_b": "Prednisolone",
+    "risk_note": "Prodrug corticosteroid vs. active metabolite — hepatic conversion and pediatric liquid dosing mix-up risk"
+  },
+  {
+    "drug_a": "Glipizide",
+    "drug_b": "Glyburide",
+    "risk_note": "Sulfonylureas with different renal clearance profiles — severe prolonged hypoglycemia risk in renal impairment"
+  },
+  {
+    "drug_a": "Clonidine",
+    "drug_b": "Clonazepam",
+    "risk_note": "Alpha-2 agonist antihypertensive vs. benzodiazepine — rebound hypertension, bradycardia, or excessive sedation"
+  },
+  {
+    "drug_a": "Chlorpromazine",
+    "drug_b": "Chlorpropamide",
+    "risk_note": "First-generation antipsychotic vs. sulfonylurea antidiabetic — life-threatening hypoglycemia in non-diabetic patients"
+  },
+  {
+    "drug_a": "Morphine",
+    "drug_b": "Hydromorphone",
+    "risk_note": "Opioid analgesics with markedly different potencies (hydromorphone ~5-7x more potent) — fatal respiratory depression risk"
+  },
+  {
+    "drug_a": "Ephedrine",
+    "drug_b": "Epinephrine",
+    "risk_note": "Indirect sympathomimetic vs. potent catecholamine — severe hypertensive crisis, arrhythmia, or cardiac arrest risk"
+  },
+  {
+    "drug_a": "Dopamine",
+    "drug_b": "Dobutamine",
+    "risk_note": "Vasopressor vs. inotrope — hemodynamic instability and tachyarrhythmia risk in critical care infusions"
+  },
+  {
+    "drug_a": "Metformin",
+    "drug_b": "Metronidazole",
+    "risk_note": "Biguanide antihyperglycemic vs. nitroimidazole antibiotic — uncontrolled hyperglycemia or untreated anaerobic infection"
+  },
+  {
+    "drug_a": "Lamictal",
+    "drug_b": "Lamisil",
+    "risk_note": "Antiepileptic (lamotrigine) vs. antifungal (terbinafine) — seizure breakthrough or Stevens-Johnson syndrome from rapid titration"
+  },
+  {
+    "drug_a": "Lamotrigine",
+    "drug_b": "Terbinafine",
+    "risk_note": "Antiepileptic vs. antifungal — generic counterpart to Lamictal/Lamisil confusion"
+  },
+  {
+    "drug_a": "Tramadol",
+    "drug_b": "Trazodone",
+    "risk_note": "Opioid analgesic vs. serotonin modulator antidepressant — sedation, serotonin syndrome, or untreated pain"
+  },
+  {
+    "drug_a": "Bupropion",
+    "drug_b": "Buspirone",
+    "risk_note": "NDRI antidepressant/smoking cessation agent vs. anxiolytic — lowered seizure threshold or loss of anxiety control"
+  },
+  {
+    "drug_a": "Carbamazepine",
+    "drug_b": "Oxcarbazepine",
+    "risk_note": "Structurally related anticonvulsants with different dosing and CYP450 induction — toxicity or seizure breakthrough"
+  },
+  {
+    "drug_a": "Cyclosporine",
+    "drug_b": "Cycloserine",
+    "risk_note": "Transplant immunosuppressant vs. antitubercular antibiotic — acute graft rejection or neurotoxicity"
+  },
+  {
+    "drug_a": "Daunorubicin",
+    "drug_b": "Doxorubicin",
+    "risk_note": "Anthracycline antineoplastics with distinct dosing schedules and cumulative cardiotoxicity limits"
+  },
+  {
+    "drug_a": "Vinblastine",
+    "drug_b": "Vincristine",
+    "risk_note": "Vinca alkaloids with vastly different max doses — severe neurotoxicity or fatal myelosuppression if interchanged"
+  },
+  {
+    "drug_a": "Cisplatin",
+    "drug_b": "Carboplatin",
+    "risk_note": "Platinum chemotherapy agents with different dosing methods (mg/m2 vs. AUC) — severe nephrotoxicity and ototoxicity risk"
+  },
+  {
+    "drug_a": "Sulfadiazine",
+    "drug_b": "Sulfasalazine",
+    "risk_note": "Systemic sulfonamide antibiotic vs. DMARD for inflammatory bowel disease/arthritis — treatment failure or sulfa toxicity"
+  },
+  {
+    "drug_a": "Risperidone",
+    "drug_b": "Ropinirole",
+    "risk_note": "Dopamine antagonist antipsychotic vs. dopamine agonist for Parkinson disease — acute worsening of psychosis or parkinsonism"
+  },
+  {
+    "drug_a": "Alprazolam",
+    "drug_b": "Lorazepam",
+    "risk_note": "Benzodiazepines with differing half-lives and milligram potencies — oversedation or withdrawal risk"
+  },
+  {
+    "drug_a": "Amlodipine",
+    "drug_b": "Amiloride",
+    "risk_note": "Calcium channel blocker vs. potassium-sparing diuretic — hyperkalemia or uncontrolled hypertension"
+  },
+  {
+    "drug_a": "Atenolol",
+    "drug_b": "Albuterol",
+    "risk_note": "Beta-blocker vs. beta-2 agonist bronchodilator — pharmacologic opposites risking acute bronchospasm or tachycardia"
+  },
+  {
+    "drug_a": "Azithromycin",
+    "drug_b": "Erythromycin",
+    "risk_note": "Macrolide antibiotics with distinct CYP3A4 interaction profiles and GI motility effects — QT prolongation risk"
+  },
+  {
+    "drug_a": "Captopril",
+    "drug_b": "Carvedilol",
+    "risk_note": "ACE inhibitor vs. non-selective beta/alpha-1 blocker — bradycardia, bronchospasm, or heart failure decompensation"
+  },
+  {
+    "drug_a": "Ciprofloxacin",
+    "drug_b": "Cephalexin",
+    "risk_note": "Fluoroquinolone vs. first-generation cephalosporin — inadequate antimicrobial spectrum or tendonitis/allergy risk"
+  },
+  {
+    "drug_a": "Clomiphene",
+    "drug_b": "Clomipramine",
+    "risk_note": "Ovulation stimulant vs. tricyclic antidepressant — anticholinergic toxicity, arrhythmia, or teratogenic exposure"
+  },
+  {
+    "drug_a": "Digoxin",
+    "drug_b": "Doxepin",
+    "risk_note": "Narrow-therapeutic-index cardiac glycoside vs. tricyclic antidepressant — fatal arrhythmia or severe CNS depression"
+  },
+  {
+    "drug_a": "Diphenhydramine",
+    "drug_b": "Dimenhydrinate",
+    "risk_note": "Antihistamine vs. diphenhydramine-8-chlorotheophylline antiemetic salt — duplicate anticholinergic dosing toxicity"
+  },
+  {
+    "drug_a": "Duloxetine",
+    "drug_b": "Fluoxetine",
+    "risk_note": "SNRI vs. long-half-life SSRI — serotonergic toxicity, withdrawal symptoms, or loss of neuropathic pain relief"
+  },
+  {
+    "drug_a": "Enalapril",
+    "drug_b": "Escitalopram",
+    "risk_note": "ACE inhibitor antihypertensive vs. SSRI antidepressant — uncontrolled hypertension, angioedema, or psychiatric relapse"
+  },
+  {
+    "drug_a": "Fentanyl",
+    "drug_b": "Sufentanil",
+    "risk_note": "High-potency synthetic opioids (sufentanil ~5-10x more potent than fentanyl) — rapid fatal respiratory arrest"
+  },
+  {
+    "drug_a": "Fluconazole",
+    "drug_b": "Flucytosine",
+    "risk_note": "Triazole antifungal vs. antimetabolite antifungal — severe bone marrow suppression and hepatotoxicity risk"
+  },
+  {
+    "drug_a": "Furosemide",
+    "drug_b": "Torsemide",
+    "risk_note": "Loop diuretics with ~2:1 potency difference — volume depletion, hypotension, or hypokalemia"
+  },
+  {
+    "drug_a": "Gabapentin",
+    "drug_b": "Pregabalin",
+    "risk_note": "Gabapentinoids with different milligram dosing scales — CNS depression, dizziness, or respiratory depression"
+  },
+  {
+    "drug_a": "Gentamicin",
+    "drug_b": "Tobramycin",
+    "risk_note": "Aminoglycoside antibiotics with distinct Gram-negative susceptibilities — nephrotoxicity, ototoxicity, or treatment failure"
+  },
+  {
+    "drug_a": "Haloperidol",
+    "drug_b": "Halobetasol",
+    "risk_note": "First-generation antipsychotic vs. ultra-potent topical corticosteroid — extrapyramidal symptoms or untreated psychosis"
+  },
+  {
+    "drug_a": "Heparin",
+    "drug_b": "Hespan",
+    "risk_note": "Parenteral anticoagulant vs. hetastarch plasma volume expander — catastrophic hemorrhage or thrombosis risk"
+  },
+  {
+    "drug_a": "Humalog",
+    "drug_b": "Humulin",
+    "risk_note": "Rapid-acting insulin lispro vs. regular/NPH human insulin — mismatched onset/peak causing severe hypoglycemia"
+  },
+  {
+    "drug_a": "Hydrocodone",
+    "drug_b": "Oxycodone",
+    "risk_note": "Oral opioid analgesics with ~1.5x potency difference — unintended opioid overdose and respiratory depression"
+  },
+  {
+    "drug_a": "Imipramine",
+    "drug_b": "Desipramine",
+    "risk_note": "Tricyclic antidepressants with different anticholinergic and sedative burdens — cardiac conduction toxicity"
+  },
+  {
+    "drug_a": "Insulin Lispro",
+    "drug_b": "Insulin Glargine",
+    "risk_note": "Rapid-acting bolus insulin vs. long-acting basal insulin — life-threatening acute hypoglycemia or DKA"
+  },
+  {
+    "drug_a": "Isoflurane",
+    "drug_b": "Sevoflurane",
+    "risk_note": "Volatile inhalational anesthetics with distinct vaporizer calibrations and airway irritation profiles"
+  },
+  {
+    "drug_a": "Ketamine",
+    "drug_b": "Ketorolac",
+    "risk_note": "Dissociative anesthetic vs. parenteral NSAID analgesic — unexpected anesthesia/hallucinations or GI/renal bleeding"
+  },
+  {
+    "drug_a": "Labetalol",
+    "drug_b": "Lamotrigine",
+    "risk_note": "Combined alpha/beta-blocker antihypertensive vs. antiepileptic — hypotension, bradycardia, or seizure recurrence"
+  },
+  {
+    "drug_a": "Levothyroxine",
+    "drug_b": "Liothyronine",
+    "risk_note": "Thyroid hormones T4 vs. potent short-acting T3 — thyrotoxicosis, angina, or arrhythmia risk"
+  },
+  {
+    "drug_a": "Lisinopril",
+    "drug_b": "Losartan",
+    "risk_note": "ACE inhibitor vs. ARB — distinct dosing ranges and angioedema/cough contraindications"
+  },
+  {
+    "drug_a": "Methylphenidate",
+    "drug_b": "Methadone",
+    "risk_note": "CNS stimulant for ADHD vs. long-acting opioid agonist — fatal overdose and QTc prolongation in opioid-naive patients"
+  },
+  {
+    "drug_a": "Metoprolol",
+    "drug_b": "Metoclopramide",
+    "risk_note": "Cardioselective beta-blocker vs. dopamine antagonist prokinetic — bradycardia, hypotension, or tardive dyskinesia"
+  },
+  {
+    "drug_a": "Nifedipine",
+    "drug_b": "Nicardipine",
+    "risk_note": "Dihydropyridine calcium channel blockers with different formulations and dosing — severe reflex tachycardia or hypotension"
+  },
+  {
+    "drug_a": "Olanzapine",
+    "drug_b": "Quetiapine",
+    "risk_note": "Atypical antipsychotics with wide milligram dose discrepancy (5-20 mg vs. 50-800 mg) — severe oversedation or hypotension"
+  },
+  {
+    "drug_a": "Omeprazole",
+    "drug_b": "Esomeprazole",
+    "risk_note": "Proton pump inhibitors with differing CYP2C19 interaction potential (e.g., clopidogrel) and dosing equivalence"
+  },
+  {
+    "drug_a": "Oxymetazoline",
+    "drug_b": "Oxybutynin",
+    "risk_note": "Topical nasal decongestant vs. oral antimuscarinic for overactive bladder — anticholinergic toxicity or hypertension"
+  },
+  {
+    "drug_a": "Penicillamine",
+    "drug_b": "Penicillin",
+    "risk_note": "Heavy-metal chelator/DMARD vs. beta-lactam antibiotic — severe cytopenias, nephrotic syndrome, or untreated infection"
+  },
+  {
+    "drug_a": "Phenobarbital",
+    "drug_b": "Pentobarbital",
+    "risk_note": "Long-acting vs. short-acting barbiturates — respiratory depression, coma, or loss of seizure prophylaxis"
+  },
+  {
+    "drug_a": "Prazosin",
+    "drug_b": "Prednisone",
+    "risk_note": "Alpha-1 blocker antihypertensive vs. systemic glucocorticoid — first-dose syncope/hypotension or adrenal crisis"
+  },
+  {
+    "drug_a": "Propranolol",
+    "drug_b": "Propafenone",
+    "risk_note": "Non-selective beta-blocker vs. Class IC antiarrhythmic — proarrhythmia, AV block, or bronchospasm"
+  },
+  {
+    "drug_a": "Rifampin",
+    "drug_b": "Rifaximin",
+    "risk_note": "Systemic CYP450-inducing antitubercular vs. non-absorbed gut antibiotic — severe drug interactions or TB failure"
+  },
+  {
+    "drug_a": "Sertraline",
+    "drug_b": "Cetirizine",
+    "risk_note": "SSRI antidepressant vs. second-generation antihistamine — psychiatric destabilization or unintended serotonergic exposure"
+  },
+  {
+    "drug_a": "Sumatriptan",
+    "drug_b": "Zolmitriptan",
+    "risk_note": "Triptan antimigraine agents with different milligram strengths (25-100 mg vs. 2.5-5 mg) — coronary vasospasm risk"
+  },
+  {
+    "drug_a": "Topiramate",
+    "drug_b": "Toprol",
+    "risk_note": "Antiepileptic/migraine prophylactic vs. metoprolol succinate beta-blocker — bradycardia, hypotension, or seizures"
+  },
+  {
+    "drug_a": "Valacyclovir",
+    "drug_b": "Valganciclovir",
+    "risk_note": "HSV/VZV antiviral vs. CMV antiviral with severe myelosuppression risk — life-threatening neutropenia/thrombocytopenia"
+  },
+  {
+    "drug_a": "Warfarin",
+    "drug_b": "Xarelto",
+    "risk_note": "Vitamin K antagonist vs. direct Factor Xa inhibitor (rivaroxaban) — duplicate anticoagulation or fatal hemorrhage"
+  },
+  {
+    "drug_a": "Acetohexamide",
+    "drug_b": "Acetazolamide",
+    "risk_note": "Sulfonylurea antidiabetic vs. carbonic anhydrase inhibitor — severe hypoglycemia in non-diabetic patients"
+  }
+]
