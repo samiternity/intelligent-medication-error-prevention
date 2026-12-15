@@ -403,6 +403,60 @@ def test_five_drug_cpu_latency_budget_including_alternatives_and_svg(
         assert elapsed_s < 2.0, f"5-drug screening + alternatives + SVG took {elapsed_s:.3f}s (>= 2.0s)"
 
 
+def test_brand_alias_resolution_in_inference_engine(
+    fallback_engine: IMEPInferenceEngine,
+) -> None:
+    """Brand aliases (Advil, Coumadin, Tylenol) resolve to canonical generic catalog entries."""
+    assert fallback_engine.get_drug_badge("Advil").drug_name == "Ibuprofen"
+    assert fallback_engine.get_drug_badge("Coumadin").drug_name == "Warfarin"
+    assert fallback_engine.get_drug_badge("Tylenol").drug_name == "Acetaminophen"
+
+    pair_brand = fallback_engine.score_pair("Coumadin", "Advil")
+    pair_generic = fallback_engine.score_pair("Warfarin", "Ibuprofen")
+    assert pair_brand.drug_a == pair_generic.drug_a
+    assert pair_brand.drug_b == pair_generic.drug_b
+    assert np.isclose(pair_brand.risk_index, pair_generic.risk_index, atol=1e-6)
+
+
+def test_ood_confidence_tier_and_min_train_tanimoto_warm_vs_cold(
+    fallback_engine: IMEPInferenceEngine,
+) -> None:
+    """Warm (S0) pairs get min_train_tanimoto=1.0; S1/S2 custom SMILES compute OOD similarity & tier."""
+    warm_known = fallback_engine.score_pair("Warfarin", "Aspirin")
+    assert warm_known.min_train_tanimoto == 1.0
+    assert warm_known.confidence_tier == "Known DDInter"
+
+    warm_unlisted = fallback_engine.score_pair("Metformin", "Lisinopril")
+    assert warm_unlisted.min_train_tanimoto == 1.0
+    assert warm_unlisted.confidence_tier == "Warm (S0)"
+
+    fallback_engine.register_custom_smiles("OODCompoundOne", "CC(=O)Oc1ccc(F)cc1C(=O)O")
+    fallback_engine.register_custom_smiles("OODCompoundTwo", "CN1CCC(CC1)c2ccccc2")
+
+    s1_pair = fallback_engine.score_pair("Warfarin", "OODCompoundOne")
+    assert 0.0 <= s1_pair.min_train_tanimoto <= 1.0
+    assert s1_pair.confidence_tier == "Half-Cold (S1)"
+
+    s2_pair = fallback_engine.score_pair("OODCompoundOne", "OODCompoundTwo")
+    assert 0.0 <= s2_pair.min_train_tanimoto <= 1.0
+    assert s2_pair.confidence_tier == "Cold (S2) — verify manually"
+
+
+def test_triple_whammy_stacking_alert_surfaces_in_screen_regimen(
+    fallback_engine: IMEPInferenceEngine,
+) -> None:
+    """Ibuprofen + Lisinopril + Furosemide triggers the Triple Whammy stacking alert."""
+    result = fallback_engine.screen_regimen(
+        ["Ibuprofen", "Lisinopril", "Furosemide"],
+        compute_recommendations=False,
+    )
+    rule_ids = {alert.rule_id for alert in result.guardrails.stacking_alerts}
+    assert "triple_whammy" in rule_ids
+    tw = next(a for a in result.guardrails.stacking_alerts if a.rule_id == "triple_whammy")
+    assert tw.severity == "High"
+    assert {"Ibuprofen", "Lisinopril", "Furosemide"} <= set(tw.drugs)
+
+
 def test_streamlit_app_parses_cleanly() -> None:
     """app/streamlit_app.py must exist and parse cleanly as valid Python syntax."""
     assert STREAMLIT_APP_PATH.exists(), f"Missing {STREAMLIT_APP_PATH}"

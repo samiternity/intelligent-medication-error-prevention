@@ -18,10 +18,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.catalog import GENERIC_TO_BRANDS  # noqa: E402
 from src.explainability import render_highlighted_svg  # noqa: E402
+from src.guardrails import format_tall_man  # noqa: E402
 from src.inference import (  # noqa: E402
     CLINICAL_PRESETS,
     MODEL_MODE_HYBRID,
+    REGIME_S0,
+    REGIME_S1,
     SUPPORTED_MODEL_MODES,
     IMEPInferenceEngine,
     PairAnalysis,
@@ -263,6 +267,25 @@ def _on_undo_swap() -> None:
         _sync_scenario_pill()
 
 
+def _format_drug_option(drug_name: str) -> str:
+    """Display canonical generic name with brand aliases in search, keeping canonical value."""
+    brands = GENERIC_TO_BRANDS.get(drug_name.strip().lower())
+    if brands:
+        return f"{drug_name} ({', '.join(brands)})"
+    return drug_name
+
+
+def _format_confidence_caption(pair: PairAnalysis) -> str:
+    """Format a single concise OOD / regime trust caption for the top pair."""
+    if pair.known_ddinter_severity is not None:
+        return "Confidence: Known DDInter"
+    if pair.regime_badge == REGIME_S0:
+        return "Confidence: Warm (S0)"
+    if pair.regime_badge == REGIME_S1:
+        return f"Confidence: Half-Cold (S1 · nearest training similarity {pair.min_train_tanimoto:.2f})"
+    return f"Confidence: Cold (S2 · nearest similarity {pair.min_train_tanimoto:.2f} — verify manually)"
+
+
 def _render_verdict_panel(result: RegimenScreeningResult) -> None:
     """Render the single focused verdict panel with highest-priority finding and primary swap action."""
     major_pairs = [
@@ -284,6 +307,12 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
             )
             if len(major_pairs) > 1:
                 st.caption(f"{len(major_pairs)} major pairs flagged in this regimen.")
+        elif result.guardrails.stacking_alerts:
+            primary_kind = "stacking"
+            alert = result.guardrails.stacking_alerts[0]
+            badge_color = "red" if alert.severity in ("Major", "High") else "orange"
+            st.badge(alert.title, color=badge_color, icon=":material/warning:")
+            st.markdown(f"**{' + '.join(alert.drugs)}** — {alert.mechanism}")
         elif result.guardrails.atc_duplicates:
             primary_kind = "atc"
             dup = result.guardrails.atc_duplicates[0]
@@ -296,7 +325,9 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
             primary_kind = "lasa"
             lasa = result.guardrails.lasa_alerts[0]
             st.badge("Look-alike sound-alike", color="orange", icon=":material/visibility:")
-            st.markdown(f"**{lasa.drug_a} + {lasa.drug_b}** — {lasa.note}")
+            st.markdown(
+                f"**{format_tall_man(lasa.drug_a)} + {format_tall_man(lasa.drug_b)}** — {lasa.note}"
+            )
             st.caption(
                 f"Levenshtein similarity {lasa.levenshtein_similarity:.2f} · "
                 f"Phonetic match: {lasa.phonetic_match}"
@@ -317,6 +348,11 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
 
         # Secondary guardrail alerts concisely as 1-line captions inside the same panel
         secondary_notes: list[str] = []
+        stack_start = 1 if primary_kind == "stacking" else 0
+        for alert in result.guardrails.stacking_alerts[stack_start:]:
+            secondary_notes.append(
+                f"{alert.title} ({' + '.join(alert.drugs)}): {alert.mechanism}"
+            )
         dup_start = 1 if primary_kind == "atc" else 0
         for dup in result.guardrails.atc_duplicates[dup_start:]:
             secondary_notes.append(
@@ -325,30 +361,19 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
         lasa_start = 1 if primary_kind == "lasa" else 0
         for lasa in result.guardrails.lasa_alerts[lasa_start:]:
             secondary_notes.append(
-                f"ISMP LASA alert: {lasa.drug_a} vs. {lasa.drug_b} ({lasa.note})"
+                f"ISMP LASA alert: {format_tall_man(lasa.drug_a)} vs. {format_tall_man(lasa.drug_b)} ({lasa.note})"
             )
         if result.guardrails.catalog_lasa_warnings:
             warn_names = ", ".join(
-                f"{w.drug_a}/{w.drug_b}" for w in result.guardrails.catalog_lasa_warnings[:3]
+                f"{format_tall_man(w.drug_a)}/{format_tall_man(w.drug_b)}"
+                for w in result.guardrails.catalog_lasa_warnings[:3]
             )
             secondary_notes.append(f"External ISMP look-alike caution: {warn_names}")
         for note in secondary_notes:
             st.caption(note)
 
-        # Plain-English cold-start honesty only when at least one drug was unseen in training
-        unseen_drugs = [b.drug_name for b in result.drug_badges if b.split != "train"]
-        if unseen_drugs:
-            if len(unseen_drugs) == 1:
-                st.caption(
-                    f"Note: {unseen_drugs[0]} was unseen in training (S1/S2); "
-                    "score relies on molecular structure."
-                )
-            else:
-                names = ", ".join(unseen_drugs)
-                st.caption(
-                    f"Note: {names} were unseen in training (S2); "
-                    "score relies on molecular structure."
-                )
+        # Single concise OOD / regime trust caption for the top pair
+        st.caption(_format_confidence_caption(top_pair))
 
         # One Primary Action: Swap to <Top Candidate>
         ranked_swaps: list[tuple[str, AlternativeRecommendation]] = [
@@ -444,6 +469,7 @@ def _render_screening_view(
         options=available_drugs,
         key="selected_drugs",
         max_selections=5,
+        format_func=_format_drug_option,
         on_change=_on_regimen_change,
         label_visibility="collapsed",
         placeholder="Select 2 to 5 medications...",

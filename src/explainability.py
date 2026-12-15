@@ -332,12 +332,13 @@ def explain_pair_shap(
     top_k_bits: int = 15,
     width: int = 420,
     height: int = 280,
+    pair_vec: np.ndarray | None = None,
 ) -> PairExplanation:
     """Compute exact TreeSHAP substructure attributions and highlighted SVGs for a Drug Pair.
 
     Args:
         xgb_model: Fitted tree-based model compatible with `shap.TreeExplainer`
-            (e.g., `XGBClassifier` trained on 6155-dim symmetric pair vectors).
+            (e.g., `XGBClassifier` trained on 6155-dim or 6395-dim symmetric pair vectors).
         drug_a_name: Display name for Drug A.
         smiles_a: SMILES string for Drug A.
         drug_b_name: Display name for Drug B.
@@ -345,15 +346,20 @@ def explain_pair_shap(
         top_k_bits: Number of top positive Morgan bits mapped to atoms per molecule.
         width: Rendered SVG width in pixels.
         height: Rendered SVG height in pixels.
+        pair_vec: Optional precomputed 1D/2D pair feature vector (e.g., 6395-dim enriched
+            features). When omitted, computes 6155-dim `combine_pair_features(feat_a, feat_b)`.
 
     Returns:
         Order-invariant `PairExplanation` with `"TreeSHAP"` attributions and SVGs.
     """
     feat_a = compute_drug_features(smiles_a)
     feat_b = compute_drug_features(smiles_b)
-    pair_vec = combine_pair_features(feat_a, feat_b).reshape(1, -1)
+    if pair_vec is not None:
+        x_row = np.asarray(pair_vec, dtype=np.float32).reshape(1, -1)
+    else:
+        x_row = combine_pair_features(feat_a, feat_b).reshape(1, -1)
 
-    shap_vec = _extract_shap_vector(xgb_model, pair_vec)
+    shap_vec = _extract_shap_vector(xgb_model, x_row)
     atoms_a, atoms_b, top_bits_a, top_bits_b = map_feature_attributions_to_atoms(
         shap_vec,
         feat_a,
@@ -491,6 +497,7 @@ def render_pair_explanation_svgs(
     top_k_bits: int = 15,
     width: int = 420,
     height: int = 280,
+    pair_vec: np.ndarray | None = None,
 ) -> PairExplanation:
     """Unified explanation entry point supporting GATv2 attention, TreeSHAP, or ECFP4 fallback.
 
@@ -522,6 +529,7 @@ def render_pair_explanation_svgs(
             top_k_bits=top_k_bits,
             width=width,
             height=height,
+            pair_vec=pair_vec,
         )
 
     feat_a = compute_drug_features(smiles_a)

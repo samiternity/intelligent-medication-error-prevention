@@ -2,54 +2,88 @@
   "SiameseGIN": {
     "platt": {
       "method": "platt",
-      "coef": 0.5126807214643075,
-      "intercept": 0.43741985044831005,
+      "coef": 0.48992737869251946,
+      "intercept": 0.4482313227175435,
       "eps": 1e-06
     },
     "temperature": {
       "method": "temperature",
-      "temperature": 2.1449733027619526,
+      "temperature": 2.3389062712777786,
       "eps": 1e-06
+    },
+    "regime_calibrator": {
+      "type": "regime",
+      "method": "platt",
+      "eps": 1e-06,
+      "warm": {
+        "method": "platt",
+        "coef": 1.0382171266960782,
+        "intercept": 0.12623520903996927,
+        "eps": 1e-06
+      },
+      "cold": {
+        "method": "platt",
+        "coef": 0.48992737869251946,
+        "intercept": 0.4482313227175435,
+        "eps": 1e-06
+      }
     },
     "temperature_splits": {
       "S0": {
-        "ece": 0.11087759228248165,
-        "brier_score": 0.11964581956959314
+        "ece": 0.1367393059220179,
+        "brier_score": 0.1265540552630832
       },
       "S1": {
-        "ece": 0.10191355831432057,
-        "brier_score": 0.20268895463738804
+        "ece": 0.0598586779346969,
+        "brier_score": 0.17322660057343878
       },
       "S2": {
-        "ece": 0.16819506381591742,
-        "brier_score": 0.2707257210445864
+        "ece": 0.08686910779909648,
+        "brier_score": 0.21342711675981643
       }
     }
   },
   "SiameseGATv2": {
     "platt": {
       "method": "platt",
-      "coef": 0.6443094781117027,
-      "intercept": 0.3907172386697847,
+      "coef": 0.639770551482629,
+      "intercept": 0.5316447549319028,
       "eps": 1e-06
     },
     "temperature": {
       "method": "temperature",
-      "temperature": 1.7254834673550024,
+      "temperature": 2.008159950089854,
       "eps": 1e-06
+    },
+    "regime_calibrator": {
+      "type": "regime",
+      "method": "platt",
+      "eps": 1e-06,
+      "warm": {
+        "method": "platt",
+        "coef": 1.0238022608712745,
+        "intercept": 0.5100079696282854,
+        "eps": 1e-06
+      },
+      "cold": {
+        "method": "platt",
+        "coef": 0.639770551482629,
+        "intercept": 0.5316447549319028,
+        "eps": 1e-06
+      }
     },
     "temperature_splits": {
       "S0": {
-        "ece": 0.09242751208765582,
-        "brier_score": 0.1581275479754418
+        "ece": 0.11777910222035731,
+        "brier_score": 0.17130178320963463
       },
       "S1": {
-        "ece": 0.09903405685900225,
-        "brier_score": 0.21096966534796197
+        "ece": 0.08158799781396438,
+        "brier_score": 0.19364649052056238
       },
       "S2": {
-        "ece": 0.14984679234465687,
-        "brier_score": 0.2631608828269065
+        "ece": 0.08629149392101193,
+        "brier_score": 0.21706132910587767
       }
     }
   }

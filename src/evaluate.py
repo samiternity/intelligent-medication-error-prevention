@@ -376,6 +376,83 @@ class TemperatureCalibrator:
         return obj
 
 
+class RegimeCalibrator:
+    """Regime-aware calibrator routing warm (S0) and cold (S1/S2) probabilities separately."""
+
+    def __init__(self, eps: float = 1e-6) -> None:
+        self.eps: float = float(eps)
+        self.method: str = "platt"
+        self.warm_calibrator: PlattCalibrator | TemperatureCalibrator | None = None
+        self.cold_calibrator: PlattCalibrator | TemperatureCalibrator | None = None
+        self.is_fitted_: bool = False
+
+    def _make_calibrator(self, method: str) -> PlattCalibrator | TemperatureCalibrator:
+        if method == "platt":
+            return PlattCalibrator(eps=self.eps)
+        if method == "temperature":
+            return TemperatureCalibrator(eps=self.eps)
+        raise ValueError(f"Unsupported calibration method: {method!r}")
+
+    def fit(
+        self,
+        warm_val_probs: np.ndarray,
+        warm_val_labels: np.ndarray,
+        cold_val_probs: np.ndarray,
+        cold_val_labels: np.ndarray,
+        method: str = "platt",
+    ) -> RegimeCalibrator:
+        """Fit separate warm (S0) and cold (S1/S2) post-hoc calibrators on validation splits."""
+        warm_cal = self._make_calibrator(method).fit(warm_val_probs, warm_val_labels)
+        cold_cal = self._make_calibrator(method).fit(cold_val_probs, cold_val_labels)
+        self.method = method
+        self.warm_calibrator = warm_cal
+        self.cold_calibrator = cold_cal
+        self.is_fitted_ = True
+        return self
+
+    def transform(self, probs: np.ndarray, regime: str = "S1") -> np.ndarray:
+        """Apply warm calibrator for S0/warm and cold calibrator for S1/S2/cold."""
+        if not self.is_fitted_ or self.warm_calibrator is None or self.cold_calibrator is None:
+            raise RuntimeError("RegimeCalibrator must be fitted before calling transform().")
+        regime_key = regime.strip().lower()
+        if regime_key in {"s0", "warm"}:
+            return self.warm_calibrator.transform(probs)
+        if regime_key in {"s1", "s2", "cold"}:
+            return self.cold_calibrator.transform(probs)
+        raise ValueError(f"Unsupported regime: {regime!r}. Expected S0/warm or S1/S2/cold.")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize fitted warm and cold calibrators to a JSON-compatible dictionary."""
+        if not self.is_fitted_ or self.warm_calibrator is None or self.cold_calibrator is None:
+            raise RuntimeError("Cannot serialize an unfitted RegimeCalibrator.")
+        return {
+            "type": "regime",
+            "method": self.method,
+            "eps": float(self.eps),
+            "warm": self.warm_calibrator.to_dict(),
+            "cold": self.cold_calibrator.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RegimeCalibrator:
+        """Restore a fitted ``RegimeCalibrator`` from a serialized dictionary."""
+        obj = cls(eps=float(data.get("eps", 1e-6)))
+        obj.method = str(data.get("method", "platt"))
+
+        def _restore(sub: dict[str, Any]) -> PlattCalibrator | TemperatureCalibrator:
+            sub_method = str(sub.get("method", obj.method))
+            if sub_method == "platt":
+                return PlattCalibrator.from_dict(sub)
+            if sub_method == "temperature":
+                return TemperatureCalibrator.from_dict(sub)
+            raise ValueError(f"Unsupported calibration method in dict: {sub_method!r}")
+
+        obj.warm_calibrator = _restore(data["warm"])
+        obj.cold_calibrator = _restore(data["cold"])
+        obj.is_fitted_ = True
+        return obj
+
+
 def _to_python_scalar(value: Any) -> Any:
     """Convert NumPy/Pandas scalar values into plain JSON-friendly Python primitives."""
     if isinstance(value, np.generic):

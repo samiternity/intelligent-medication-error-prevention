@@ -1,16 +1,16 @@
 {
   "raw_ddinter_pairs": 130422,
   "raw_unique_drugs": 1902,
-  "smiles_resolved_drugs": 1282,
-  "smiles_coverage_pct": 67.4,
+  "smiles_resolved_drugs": 1288,
+  "smiles_coverage_pct": 67.72,
   "atc_mapped_drugs": 1485,
-  "filtered_pairs": 78703,
-  "filtered_unique_drugs": 1267,
-  "unique_murcko_scaffolds": 811,
+  "filtered_pairs": 79601,
+  "filtered_unique_drugs": 1273,
+  "unique_murcko_scaffolds": 812,
   "severity_counts": {
-    "Moderate": 56845,
-    "Major": 17839,
-    "Minor": 4019
+    "Moderate": 57615,
+    "Major": 17951,
+    "Minor": 4035
   },
   "degree_summary": {
     "min": 0,

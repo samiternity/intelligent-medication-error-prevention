@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from metaphone import doublemetaphone
@@ -111,12 +111,64 @@ class LASAAlert:
 
 
 @dataclass(frozen=True)
+class RegimenStackingAlert:
+    """Alert for multi-drug pharmacodynamic stacking across WHO ATC classes."""
+
+    rule_id: str
+    title: str
+    drugs: tuple[str, ...]
+    severity: str
+    mechanism: str
+
+
+@dataclass(frozen=True)
 class GuardrailReport:
     """Unified clinical guardrail screening report for a medication Regimen."""
 
     atc_duplicates: list[ATCDuplicateAlert]
     lasa_alerts: list[LASAAlert]
     catalog_lasa_warnings: list[LASAAlert]
+    stacking_alerts: list[RegimenStackingAlert] = field(default_factory=list)
+
+
+TALL_MAN_NAMES: dict[str, str] = {
+    "amiodarone": "amioDAROne",
+    "amlodipine": "amLODIPine",
+    "bupropion": "buPROPion",
+    "buspirone": "busPIRone",
+    "carbamazepine": "carBAMazepine",
+    "celecoxib": "celeCOXib",
+    "celexa": "ceLEXA",
+    "clomiphene": "clomiPHENE",
+    "clomipramine": "clomiPRAMINE",
+    "clonidine": "cloNIDine",
+    "clozapine": "cloZAPine",
+    "dobutamine": "DOBUTamine",
+    "dopamine": "DOPamine",
+    "glipizide": "glipiZIDE",
+    "glyburide": "glyBURIDE",
+    "hydralazine": "hydrALAZINE",
+    "hydroxyzine": "hydrOXYzine",
+    "metformin": "metFORMIN",
+    "metronidazole": "metroNIDAZOLE",
+    "oxcarbazepine": "OXcarbazepine",
+    "prednisolone": "prednisoLONE",
+    "prednisone": "predniSONE",
+    "risperidone": "risperiDONE",
+    "ropinirole": "rOPINIRole",
+    "sulfadiazine": "sulfaDIAZINE",
+    "sulfasalazine": "sulfaSALAzine",
+    "tramadol": "traMADol",
+    "trazodone": "traZODone",
+    "vinblastine": "vinBLAStine",
+    "vincristine": "vinCRIStine",
+}
+
+
+def format_tall_man(drug_name: str) -> str:
+    """Return official ISMP Tall-Man casing if known, else stripped drug name."""
+    cleaned = drug_name.strip()
+    return TALL_MAN_NAMES.get(cleaned.lower(), cleaned)
 
 
 def _deduplicate_drugs(drugs: list[str]) -> list[str]:
@@ -497,13 +549,160 @@ def check_lasa_risks(
     return (regimen_alerts, catalog_warnings)
 
 
+def _drug_matches_prefixes(codes: list[str], prefixes: tuple[str, ...]) -> bool:
+    """Return True if any ATC code starts with one of the uppercase prefixes."""
+    for code in codes:
+        cleaned = code.strip().upper()
+        if any(cleaned.startswith(prefix) for prefix in prefixes):
+            return True
+    return False
+
+
+_SEROTONERGIC_CLASSES: dict[str, tuple[str, ...]] = {
+    "N06AB": ("N06AB",),
+    "N06AX": ("N06AX",),
+    "N06AA": ("N06AA",),
+    "MAOI": ("N06AF", "N06AG"),
+    "N02AX": ("N02AX",),
+    "N02CC": ("N02CC",),
+}
+
+_QT_PROLONGATION_CLASSES: dict[str, tuple[str, ...]] = {
+    "C01BD": ("C01BD",),
+    "J01FA": ("J01FA",),
+    "J01MA": ("J01MA",),
+    "N05A": ("N05A",),
+    "A04AA": ("A04AA",),
+}
+
+
+def check_regimen_stacking(
+    drugs: list[str],
+    atc_lookup: dict[str, list[str]],
+) -> list[RegimenStackingAlert]:
+    """Detect deterministic WHO ATC multi-drug pharmacodynamic stacking syndromes.
+
+    Screens for:
+      1. Triple Whammy (NSAID + ACEi/ARB + Diuretic across >=3 distinct drugs)
+      2. Serotonin Syndrome stacking across serotonergic ATC classes
+      3. QT-prolongation stacking across QT-prolonging ATC classes
+    """
+    unique_drugs = _deduplicate_drugs(drugs)
+    normalized_lookup: dict[str, list[str]] = {
+        name.strip().lower(): list(codes) for name, codes in atc_lookup.items()
+    }
+
+    alerts: list[RegimenStackingAlert] = []
+
+    # 1. Triple Whammy: NSAID (M01A) + ACEi/ARB (C09A/C09C) + Diuretic (C03A/C03C/C03D/C03E)
+    nsaids: list[str] = []
+    raas_inhibitors: list[str] = []
+    diuretics: list[str] = []
+    for drug in unique_drugs:
+        codes = normalized_lookup.get(drug.lower(), [])
+        if not codes:
+            continue
+        if _drug_matches_prefixes(codes, ("M01A",)):
+            nsaids.append(drug)
+        if _drug_matches_prefixes(codes, ("C09A", "C09C")):
+            raas_inhibitors.append(drug)
+        if _drug_matches_prefixes(codes, ("C03A", "C03C", "C03D", "C03E")):
+            diuretics.append(drug)
+
+    if nsaids and raas_inhibitors and diuretics:
+        tw_drugs = tuple(sorted(set(nsaids) | set(raas_inhibitors) | set(diuretics), key=str.lower))
+        if len(tw_drugs) >= 3:
+            alerts.append(
+                RegimenStackingAlert(
+                    rule_id="triple_whammy",
+                    title="Triple Whammy (Acute Kidney Injury Risk)",
+                    drugs=tw_drugs,
+                    severity="High",
+                    mechanism=(
+                        "Concurrent NSAID (M01A), ACEi/ARB (C09A/C09C), and diuretic "
+                        "(C03A/C03C/C03D/C03E) impair afferent/efferent glomerular "
+                        "autoregulation and volume status, sharply increasing AKI risk."
+                    ),
+                )
+            )
+
+    # 2. Serotonin stacking
+    sero_drugs: list[str] = []
+    sero_classes: set[str] = set()
+    for drug in unique_drugs:
+        codes = normalized_lookup.get(drug.lower(), [])
+        if not codes:
+            continue
+        matched = [
+            cls_id
+            for cls_id, prefixes in _SEROTONERGIC_CLASSES.items()
+            if _drug_matches_prefixes(codes, prefixes)
+        ]
+        if matched:
+            sero_drugs.append(drug)
+            sero_classes.update(matched)
+
+    if len(sero_drugs) >= 3 or (len(sero_drugs) >= 2 and len(sero_classes) >= 2):
+        severity = "High" if len(sero_drugs) >= 3 else "Moderate"
+        alerts.append(
+            RegimenStackingAlert(
+                rule_id="serotonin_stacking",
+                title="Serotonin Syndrome Stacking Risk",
+                drugs=tuple(sorted(sero_drugs, key=str.lower)),
+                severity=severity,
+                mechanism=(
+                    "Additive serotonergic activity across multiple CNS classes "
+                    "(SSRIs, SNRIs, TCAs, MAOIs, tramadol, triptans) increases risk "
+                    "of neuromuscular hyperactivity and autonomic instability."
+                ),
+            )
+        )
+
+    # 3. QT-prolongation stacking
+    qt_drugs: list[str] = []
+    qt_classes: set[str] = set()
+    for drug in unique_drugs:
+        codes = normalized_lookup.get(drug.lower(), [])
+        if not codes:
+            continue
+        matched = [
+            cls_id
+            for cls_id, prefixes in _QT_PROLONGATION_CLASSES.items()
+            if _drug_matches_prefixes(codes, prefixes)
+        ]
+        if matched:
+            qt_drugs.append(drug)
+            qt_classes.update(matched)
+
+    if len(qt_drugs) >= 3 or (len(qt_drugs) >= 2 and len(qt_classes) >= 2):
+        is_high = len(qt_drugs) >= 3 or ("C01BD" in qt_classes and len(qt_classes) >= 2)
+        severity = "High" if is_high else "Moderate"
+        alerts.append(
+            RegimenStackingAlert(
+                rule_id="qt_prolongation_stacking",
+                title="Additive QT-Prolongation Risk",
+                drugs=tuple(sorted(qt_drugs, key=str.lower)),
+                severity=severity,
+                mechanism=(
+                    "Concurrent QT-prolonging agents across distinct ATC classes "
+                    "(Class III antiarrhythmics, macrolides, fluoroquinolones, "
+                    "antipsychotics, 5-HT3 antagonists) increase torsades de pointes risk."
+                ),
+            )
+        )
+
+    severity_rank = {"High": 0, "Moderate": 1}
+    alerts.sort(key=lambda alert: (severity_rank.get(alert.severity, 2), alert.rule_id))
+    return alerts
+
+
 def analyze_regimen_guardrails(
     drugs: list[str],
     atc_lookup: dict[str, list[str]],
     class_descriptions: dict[str, str] | None = None,
     ismp_pairs: list[dict[str, str]] | None = None,
 ) -> GuardrailReport:
-    """Run all ATC duplicate-therapy and ISMP LASA guardrails for a medication Regimen.
+    """Run all ATC duplicate-therapy, ISMP LASA, and stacking guardrails for a Regimen.
 
     Args:
         drugs: Prescribed medications in the Regimen.
@@ -513,7 +712,7 @@ def analyze_regimen_guardrails(
 
     Returns:
         `GuardrailReport` combining ATC duplicate alerts, intra-regimen LASA alerts,
-        and external ISMP dispensing catalog warnings.
+        external ISMP dispensing catalog warnings, and multi-drug stacking alerts.
     """
     atc_duplicates = check_atc_duplicates(
         drugs=drugs,
@@ -524,8 +723,13 @@ def analyze_regimen_guardrails(
         drugs=drugs,
         ismp_pairs=ismp_pairs,
     )
+    stacking_alerts = check_regimen_stacking(
+        drugs=drugs,
+        atc_lookup=atc_lookup,
+    )
     return GuardrailReport(
         atc_duplicates=atc_duplicates,
         lasa_alerts=regimen_lasa_alerts,
         catalog_lasa_warnings=catalog_lasa_warnings,
+        stacking_alerts=stacking_alerts,
     )

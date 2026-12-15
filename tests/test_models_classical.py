@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from scipy.special import expit
 from src import SEED, SEVERITY_WEIGHTS
 from src.evaluate import (
     PlattCalibrator,
+    RegimeCalibrator,
     TemperatureCalibrator,
     compute_risk_index,
     evaluate_binary_ddi,
@@ -534,3 +536,89 @@ def test_severity_prediction_handles_missing_class_subset(model_name: str) -> No
     assert sev_probs.shape == (len(data["X_test"]), 3)
     np.testing.assert_allclose(sev_probs.sum(axis=1), 1.0, atol=1e-6)
     np.testing.assert_allclose(sev_probs[:, 1], 0.0, atol=1e-9)
+
+
+@pytest.mark.parametrize("method", ["platt", "temperature"])
+def test_regime_calibrator_routing_and_json_roundtrip(method: str) -> None:
+    rng = np.random.default_rng(SEED)
+    warm_logits = rng.normal(0.0, 1.5, size=300)
+    warm_y = (rng.uniform(size=300) < expit(warm_logits)).astype(int)
+    warm_probs = expit(1.5 * warm_logits + 0.4)
+
+    cold_logits = rng.normal(0.0, 1.5, size=300)
+    cold_y = (rng.uniform(size=300) < expit(cold_logits)).astype(int)
+    cold_probs = expit(4.0 * cold_logits - 0.9)
+
+    reg_cal = RegimeCalibrator().fit(warm_probs, warm_y, cold_probs, cold_y, method=method)
+
+    probe = np.array([0.1, 0.3, 0.5, 0.7, 0.9], dtype=np.float64)
+    out_s0 = reg_cal.transform(probe, regime="S0")
+    out_warm = reg_cal.transform(probe, regime="warm")
+    out_s1 = reg_cal.transform(probe, regime="S1")
+    out_s2 = reg_cal.transform(probe, regime="S2")
+    out_cold = reg_cal.transform(probe, regime="cold")
+
+    np.testing.assert_allclose(out_s0, out_warm, atol=1e-12)
+    np.testing.assert_allclose(out_s1, out_s2, atol=1e-12)
+    np.testing.assert_allclose(out_s1, out_cold, atol=1e-12)
+    assert not np.allclose(out_s0, out_s1)
+
+    payload = json.loads(json.dumps(reg_cal.to_dict()))
+    restored = RegimeCalibrator.from_dict(payload)
+    np.testing.assert_allclose(restored.transform(probe, regime="S0"), out_s0, atol=1e-12)
+    np.testing.assert_allclose(restored.transform(probe, regime="S1"), out_s1, atol=1e-12)
+
+    with pytest.raises(ValueError, match="Unsupported regime"):
+        reg_cal.transform(probe, regime="S99")
+
+
+def test_classical_model_fit_regime_calibrator_and_save_load(tmp_path: Path) -> None:
+    data = _make_symmetric_pair_dataset()
+    model = XGBoostDDI(n_estimators=20, max_depth=4, learning_rate=0.1, use_gpu=False, n_jobs=1, seed=SEED)
+    model.fit(data["X_train"], data["y_bin_train"], data["y_sev_train"])
+
+    raw_val = model.predict_proba(data["X_val"])
+    # Create distinct cold validation distribution so warm vs cold calibrators differ
+    cold_probs = np.clip(raw_val * 0.7 + 0.15, 1e-4, 1.0 - 1e-4)
+    cold_labels = data["y_bin_val"]
+
+    model.fit_regime_calibrator(data["X_val"], data["y_bin_val"], cold_probs, cold_labels, method="platt")
+
+    p_default = model.predict_proba(data["X_test"])
+    p_s1 = model.predict_proba(data["X_test"], regime="S1")
+    p_s0 = model.predict_proba(data["X_test"], regime="S0")
+    np.testing.assert_allclose(p_default, p_s1, atol=1e-12)
+    assert not np.allclose(p_s0, p_s1)
+
+    save_path = tmp_path / "xgb_regime_cal.joblib"
+    model.save(save_path)
+    reloaded = XGBoostDDI.load(save_path)
+    np.testing.assert_allclose(reloaded.predict_proba(data["X_test"], regime="S0"), p_s0, atol=1e-9)
+    np.testing.assert_allclose(reloaded.predict_proba(data["X_test"], regime="S1"), p_s1, atol=1e-9)
+
+
+@pytest.mark.parametrize("model_cls", [RandomForestDDI, XGBoostDDI])
+def test_major_class_boost_increases_major_probability(model_cls: type[RandomForestDDI] | type[XGBoostDDI]) -> None:
+    data = _make_symmetric_pair_dataset()
+
+    with pytest.raises(ValueError, match="major_class_boost"):
+        model_cls(major_class_boost=0.0)
+
+    kwargs: dict[str, Any] = {"n_estimators": 25, "max_depth": 4, "n_jobs": 1, "seed": SEED}
+    if model_cls is XGBoostDDI:
+        kwargs["use_gpu"] = False
+        kwargs["learning_rate"] = 0.1
+
+    m_base = model_cls(major_class_boost=1.0, **kwargs).fit(
+        data["X_train"], data["y_bin_train"], data["y_sev_train"]
+    )
+    m_boosted = model_cls(major_class_boost=5.0, **kwargs).fit(
+        data["X_train"], data["y_bin_train"], data["y_sev_train"]
+    )
+
+    assert m_base.major_class_boost == 1.0
+    assert m_boosted.major_class_boost == 5.0
+
+    probs_base = m_base.predict_severity_proba(data["X_test"])
+    probs_boosted = m_boosted.predict_severity_proba(data["X_test"])
+    assert float(probs_boosted[:, 2].mean()) > float(probs_base[:, 2].mean())
