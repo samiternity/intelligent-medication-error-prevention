@@ -11,7 +11,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import shap
 import torch
 from torch_geometric.data import Batch, Data
 
@@ -25,6 +24,7 @@ from src.explainability import (
     render_pair_explanation_svgs,
 )
 from src.features import (
+    PAIR_FEATURE_DIM,
     DrugFeatures,
     combine_pair_features,
     compute_drug_features,
@@ -288,7 +288,6 @@ class IMEPInferenceEngine:
         self._gnn_embed_cache: dict[str, dict[str, torch.Tensor]] = {"gatv2": {}, "gin": {}}
         self._pair_cache: dict[tuple[str, str, str], PairAnalysis] = {}
         self._explanation_cache: dict[tuple[str, str, str], PairExplanation] = {}
-        self._shap_explainer: shap.TreeExplainer | None = None
 
         self._load_catalog_and_reference()
         self._load_models()
@@ -579,7 +578,7 @@ class IMEPInferenceEngine:
         """Vectorized calibrated XGBoost binary + 3-class severity inference for a batch of pairs."""
         assert self._xgb_model is not None
         n = len(badges_pairs)
-        X = np.empty((n, 6155), dtype=np.float32)
+        X = np.empty((n, PAIR_FEATURE_DIM), dtype=np.float32)
         for idx, (ba, bb) in enumerate(badges_pairs):
             feat_a = self._get_drug_features(ba.canonical_smiles)
             feat_b = self._get_drug_features(bb.canonical_smiles)
@@ -604,11 +603,11 @@ class IMEPInferenceEngine:
             [self._get_gnn_embedding(backbone, model, bb.canonical_smiles) for _, bb in badges_pairs],
             dim=0,
         )
-        z_ab = torch.cat([emb_a + emb_b, torch.abs(emb_a - emb_b), emb_a * emb_b], dim=-1)
         model.eval()
         with torch.no_grad():
-            ddi_logits = model.ddi_head(z_ab).squeeze(-1)
-            sev_logits = model.severity_head(z_ab)
+            out = model.score_embeddings(emb_a, emb_b)
+            ddi_logits = out["ddi_logit"]
+            sev_logits = out["severity_logits"]
             raw_probs = torch.sigmoid(ddi_logits).detach().cpu().numpy().astype(np.float64).reshape(-1)
             sev_probs = torch.softmax(sev_logits, dim=-1).detach().cpu().numpy().astype(np.float64)
 
@@ -690,10 +689,8 @@ class IMEPInferenceEngine:
                     "gatv2", self._gatv2_model, self._gatv2_calibrator, uncached_badges
                 )
                 alpha = float(self._hybrid_scorer.alpha)
-                ddi_probs = np.asarray(
-                    self._hybrid_scorer.predict_proba(p_xgb, p_gat), dtype=np.float64
-                ).reshape(-1)
-                sev_probs = alpha * s_xgb + (1.0 - alpha) * s_gat
+                ddi_probs, sev_probs, _ = self._hybrid_scorer.predict_risk(p_xgb, p_gat, s_xgb, s_gat)
+                ddi_probs = ddi_probs.reshape(-1)
                 model_used = f"{MODEL_MODE_HYBRID} (alpha={alpha:.2f})"
             elif mode in (MODEL_MODE_XGB, MODEL_MODE_HYBRID) and self._xgb_model is not None:
                 ddi_probs, sev_probs = self._predict_xgb_batch(uncached_badges)
@@ -931,8 +928,6 @@ class IMEPInferenceEngine:
 
         if effective == "shap":
             assert self._xgb_model is not None and self._xgb_model.binary_model is not None
-            if self._shap_explainer is None:
-                self._shap_explainer = shap.TreeExplainer(self._xgb_model.binary_model)
             explanation = explain_pair_shap(
                 xgb_model=self._xgb_model.binary_model,
                 drug_a_name=badge_a.drug_name,

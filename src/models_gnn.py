@@ -18,6 +18,7 @@ from torch_geometric.data import Batch, Data
 from torch_geometric.nn import GATv2Conv, GINEConv, global_max_pool, global_mean_pool
 
 from src import SEED, SEVERITY_LABELS, SEVERITY_WEIGHTS
+from src.evaluate import compute_risk_index as _compute_risk_index_core
 from src.features import ATOM_FEATURE_DIM, BOND_FEATURE_DIM, smiles_to_pyg_data
 
 BackboneType = Literal["gin", "gatv2"]
@@ -33,11 +34,7 @@ def set_global_seed(seed: int = SEED) -> None:
 
 def compute_risk_index(ddi_prob: float, severity_probs: Sequence[float]) -> float:
     """Compute composite Risk Index in [0, 1] per GLOSSARY.md."""
-    expected_severity = sum(
-        float(weight) * float(prob)
-        for weight, prob in zip(SEVERITY_WEIGHTS, severity_probs, strict=True)
-    )
-    return float(np.clip(float(ddi_prob) * expected_severity, 0.0, 1.0))
+    return float(_compute_risk_index_core(float(ddi_prob), np.asarray(severity_probs, dtype=np.float64)))
 
 
 def build_graph_cache(id_to_smiles: Mapping[str, str]) -> dict[str, Data]:
@@ -334,6 +331,14 @@ class SiameseMolecularGNN(nn.Module):
         """Return model architecture hyperparameters for deterministic serialization."""
         return dict(self._config)
 
+    def score_embeddings(self, emb_a: Tensor, emb_b: Tensor) -> dict[str, Tensor]:
+        """Compute strictly symmetric DDI and severity logits from cached drug embeddings."""
+        z_ab = torch.cat([emb_a + emb_b, torch.abs(emb_a - emb_b), emb_a * emb_b], dim=-1)
+        return {
+            "ddi_logit": self.ddi_head(z_ab).squeeze(-1),
+            "severity_logits": self.severity_head(z_ab),
+        }
+
     def forward(
         self,
         batch_a: Batch | Data,
@@ -349,14 +354,7 @@ class SiameseMolecularGNN(nn.Module):
             h_b = self.encoder(batch_b, return_attention=False)
             attn_a, attn_b = None, None
 
-        z_ab = torch.cat([h_a + h_b, torch.abs(h_a - h_b), h_a * h_b], dim=-1)
-        ddi_logit = self.ddi_head(z_ab).squeeze(-1)
-        severity_logits = self.severity_head(z_ab)
-
-        output: dict[str, Tensor] = {
-            "ddi_logit": ddi_logit,
-            "severity_logits": severity_logits,
-        }
+        output = self.score_embeddings(h_a, h_b)
         if return_attention and self.backbone == "gatv2" and attn_a is not None and attn_b is not None:
             output["attn_a"] = attn_a
             output["attn_b"] = attn_b
@@ -914,6 +912,35 @@ class HybridEnsembleScorer:
                 f"Probability shapes must match, got {arr_xgb.shape} and {arr_gnn.shape}."
             )
         return np.clip(self.alpha * arr_xgb + (1.0 - self.alpha) * arr_gnn, 0.0, 1.0)
+
+    def predict_severity_proba(
+        self,
+        sev_xgb: Sequence[Sequence[float]] | np.ndarray,
+        sev_gnn: Sequence[Sequence[float]] | np.ndarray,
+    ) -> np.ndarray:
+        """Blend 3-class severity probability distributions and re-normalize rows to sum to 1."""
+        arr_xgb = np.asarray(sev_xgb, dtype=np.float64)
+        arr_gnn = np.asarray(sev_gnn, dtype=np.float64)
+        if arr_xgb.shape != arr_gnn.shape:
+            raise ValueError(
+                f"Severity probability shapes must match, got {arr_xgb.shape} and {arr_gnn.shape}."
+            )
+        blended = np.clip(self.alpha * arr_xgb + (1.0 - self.alpha) * arr_gnn, 0.0, 1.0)
+        row_sums = blended.sum(axis=-1, keepdims=True)
+        return np.where(row_sums > 0.0, blended / np.where(row_sums > 0.0, row_sums, 1.0), 1.0 / 3.0)
+
+    def predict_risk(
+        self,
+        p_xgb: Sequence[float] | np.ndarray,
+        p_gnn: Sequence[float] | np.ndarray,
+        sev_xgb: Sequence[Sequence[float]] | np.ndarray,
+        sev_gnn: Sequence[Sequence[float]] | np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Expose calibrated DDI prob, 3-class severity distribution, and Risk Index per ADR-0002."""
+        ddi_prob = np.asarray(self.predict_proba(p_xgb, p_gnn), dtype=np.float64)
+        sev_probs = self.predict_severity_proba(sev_xgb, sev_gnn)
+        risk_index = np.asarray(_compute_risk_index_core(ddi_prob, sev_probs), dtype=np.float64)
+        return ddi_prob, sev_probs, risk_index
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize ensemble parameters to a JSON-compatible dictionary."""

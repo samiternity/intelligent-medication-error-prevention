@@ -48,13 +48,6 @@ def install_packages() -> None:
     subprocess.check_call(
         [sys.executable, "-m", "pip", "install", "-q", *pkgs],
     )
-    # Install PyTDC without breaking numpy/torch pins
-    try:
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "-q", "PyTDC"],
-        )
-    except Exception as exc:
-        print(f"[WARN] PyTDC pip install warning (will use fallback if needed): {exc}", flush=True)
 
 
 install_packages()
@@ -96,6 +89,7 @@ from src.dataset import (  # noqa: E402
     build_cold_splits,
     canonicalize_pair,
     sample_negatives,
+    save_splits,
 )
 from src.evaluate import (  # noqa: E402
     PlattCalibrator,
@@ -104,6 +98,7 @@ from src.evaluate import (  # noqa: E402
     extract_error_cases,
 )
 from src.features import (  # noqa: E402
+    PAIR_FEATURE_DIM,
     DrugFeatures,
     combine_pair_features,
     compute_drug_features,
@@ -129,10 +124,12 @@ from src.models_gnn import (  # noqa: E402
 )
 
 set_global_seed(SEED)
-OUT_DIR = Path("/kaggle/working/imep_artifacts")
+OUT_DIR = Path("/kaggle/working")
 MODELS_DIR = OUT_DIR / "models"
+SPLITS_DIR = OUT_DIR / "splits"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
+SPLITS_DIR.mkdir(parents=True, exist_ok=True)
 T0 = time.time()
 
 
@@ -269,9 +266,9 @@ def build_feature_matrix(
     df: pd.DataFrame,
     drug_to_feat: dict[str, DrugFeatures],
 ) -> np.ndarray:
-    """Fast vectorized assembly of symmetric 6155-dim float32 pair matrices."""
+    """Fast vectorized assembly of symmetric pair matrices."""
     n = len(df)
-    X = np.empty((n, 6155), dtype=np.float32)
+    X = np.empty((n, PAIR_FEATURE_DIM), dtype=np.float32)
     a_list = df["drug_a"].tolist()
     b_list = df["drug_b"].tolist()
     for i, (da, db) in enumerate(zip(a_list, b_list)):
@@ -297,28 +294,32 @@ def subsample_df(df: pd.DataFrame, max_rows: int, seed: int = SEED) -> pd.DataFr
 
 
 def run_pytdc_secondary_benchmark(device: str) -> dict[str, Any]:
-    """Option A: concise secondary S0/S1/S2 benchmark on PyTDC DrugBank DDI."""
+    """Option A: concise secondary S0/S1/S2 benchmark on PyTDC DrugBank DDI (Dataverse 4139573)."""
     log("Starting Option A secondary benchmark: PyTDC DrugBank DDI...")
     try:
-        from tdc.multi_pred import DDI  # type: ignore
-
-        data = DDI(name="DrugBank")
-        raw_df = data.get_data()
-        # Columns: Drug1_ID, Drug1 (SMILES), Drug2_ID, Drug2 (SMILES), Y (1..86)
+        # Official PyTDC tdc.multi_pred.DDI(name='DrugBank') tab file from Harvard Dataverse
+        dataverse_url = "https://dataverse.harvard.edu/api/access/datafile/4139573"
+        tab_path = OUT_DIR / "pytdc_drugbank_ddi.tab"
+        resp = requests.get(dataverse_url, timeout=60)
+        resp.raise_for_status()
+        tab_path.write_bytes(resp.content)
+        raw_df = pd.read_csv(tab_path, sep="\t")
+        tab_path.unlink(missing_ok=True)  # Keep /kaggle/working compact
+        # Columns: ID1, ID2, Y (1..86), Map, X1 (SMILES), X2 (SMILES)
         smi_map: dict[str, str] = {}
-        for id_col, smi_col in [("Drug1_ID", "Drug1"), ("Drug2_ID", "Drug2")]:
+        for id_col, smi_col in [("ID1", "X1"), ("ID2", "X2")]:
             for did, smi in zip(raw_df[id_col].astype(str), raw_df[smi_col].astype(str)):
                 if did not in smi_map:
                     can = sanitize_smiles(smi)
                     if can:
                         smi_map[did] = can
         valid = raw_df[
-            raw_df["Drug1_ID"].astype(str).isin(smi_map)
-            & raw_df["Drug2_ID"].astype(str).isin(smi_map)
+            raw_df["ID1"].astype(str).isin(smi_map)
+            & raw_df["ID2"].astype(str).isin(smi_map)
         ].copy()
         pairs = [
             canonicalize_pair(a, b)
-            for a, b in zip(valid["Drug1_ID"].astype(str), valid["Drug2_ID"].astype(str))
+            for a, b in zip(valid["ID1"].astype(str), valid["ID2"].astype(str))
         ]
         ddi_sec = pd.DataFrame(
             {
@@ -399,7 +400,7 @@ def run_pytdc_secondary_benchmark(device: str) -> dict[str, Any]:
         def eval_sec_gnn(model_gnn: SiameseMolecularGNN, df_eval: pd.DataFrame) -> np.ndarray:
             ds_e = PairGraphDataset(list(zip(df_eval["drug_a"], df_eval["drug_b"])), gcache, df_eval["label"].to_numpy(), np.full(len(df_eval), -1))
             ld = DataLoader(ds_e, batch_size=512, shuffle=False, collate_fn=collate_pair_graphs)
-            return predict_loader(model_gnn, ld, device=device, use_amp=True)["ddi_prob"]
+            return predict_loader(model_gnn, ld, device=device, use_amp=True)["ddi_probs"]
 
         results: dict[str, Any] = {
             "dataset": "PyTDC DrugBank DDI (tdc.multi_pred.DDI)",
@@ -533,6 +534,7 @@ def main() -> None:
 
     # Leakage-free S0 / S1 / S2 drug splits (seed=42)
     bundle = build_cold_splits(ddi_df, train_ratio=0.70, val_ratio=0.15, s0_holdout_ratio=0.15, seed=SEED)
+    save_splits(bundle, SPLITS_DIR)
     # Tag catalog with split membership & train-only degree (for UI S0/S1/S2 badges!)
     def split_tag(d: str) -> str:
         if d in bundle.train_drugs:
@@ -670,9 +672,9 @@ def main() -> None:
 
     # --- Model 2: Logistic Regression (L2) ---
     log("Training Model 2/6: LogisticRegressionDDI...")
-    lr_sub_df = subsample_df(tr_cls_df, 65_000, seed=SEED)
+    lr_sub_df = subsample_df(tr_cls_df, 45_000, seed=SEED)
     X_tr_lr = build_feature_matrix(lr_sub_df, drug_to_feat)
-    lr_model = LogisticRegressionDDI(C=0.5, max_iter=300, seed=SEED)
+    lr_model = LogisticRegressionDDI(C=0.5, max_iter=200, seed=SEED)
     lr_model.fit(X_tr_lr, lr_sub_df["label"].to_numpy(), lr_sub_df["severity_idx"].to_numpy())
     lr_raw = {r: lr_model.predict_proba(X) for r, _, X in eval_splits}
     lr_sev = {r: lr_model.predict_severity_proba(X) for r, _, X in eval_splits}
@@ -720,8 +722,13 @@ def main() -> None:
     record_eval("XGBoost", xgb_raw, xgb_cal, xgb_sev, {
         "platt": xgb_cal_obj.to_dict(),
         "temperature": temp_cal.to_dict(),
-        "temp_s0_ece": evaluate_regime(s0_eval_df["label"].to_numpy(), temp_cal.transform(xgb_raw["S0"]), regime_name="S0")["ece"],
-        "temp_s2_ece": evaluate_regime(s2_eval_df["label"].to_numpy(), temp_cal.transform(xgb_raw["S2"]), regime_name="S2")["ece"],
+        "temperature_splits": {
+            rname: {
+                "ece": evaluate_regime(df_e["label"].to_numpy(), temp_cal.transform(xgb_raw[rname]), regime_name=rname)["ece"],
+                "brier_score": evaluate_regime(df_e["label"].to_numpy(), temp_cal.transform(xgb_raw[rname]), regime_name=rname)["brier_score"],
+            }
+            for rname, df_e, _ in eval_splits
+        },
     })
     xgb_model.save(MODELS_DIR / "xgb_ddi.joblib")
     # Re-save with zlib compression so artifact stays compact for Git & fast CPU loading
@@ -804,17 +811,24 @@ def main() -> None:
         )
         log(f"{label_name} best val AUPRC={hist['best_val_auprc']:.4f} at epoch {hist['best_epoch']}")
         val_out = predict_loader(gnn, val_loader, device=device, use_amp=True)
-        platt = PlattCalibrator().fit(val_out["ddi_prob"], y_va_bin)
-        temp = TemperatureCalibrator().fit(val_out["ddi_prob"], y_va_bin)
-        gnn_val_cal[label_name] = platt.transform(val_out["ddi_prob"])
-        gnn_calibrators_out[label_name] = {"platt": platt.to_dict(), "temperature": temp.to_dict()}
+        platt = PlattCalibrator().fit(val_out["ddi_probs"], y_va_bin)
+        temp = TemperatureCalibrator().fit(val_out["ddi_probs"], y_va_bin)
+        gnn_val_cal[label_name] = platt.transform(val_out["ddi_probs"])
 
         raw_d, cal_d, sev_d = {}, {}, {}
-        for rname, loader in eval_loaders.items():
-            out = predict_loader(gnn, loader, device=device, use_amp=True)
-            raw_d[rname] = out["ddi_prob"]
-            cal_d[rname] = platt.transform(out["ddi_prob"])
+        temp_splits_info: dict[str, dict[str, float]] = {}
+        for rname, df_e, _ in eval_splits:
+            out = predict_loader(gnn, eval_loaders[rname], device=device, use_amp=True)
+            raw_d[rname] = out["ddi_probs"]
+            cal_d[rname] = platt.transform(out["ddi_probs"])
             sev_d[rname] = out["severity_probs"]
+            m_temp = evaluate_regime(df_e["label"].to_numpy(), temp.transform(out["ddi_probs"]), regime_name=rname)
+            temp_splits_info[rname] = {"ece": m_temp["ece"], "brier_score": m_temp["brier_score"]}
+        gnn_calibrators_out[label_name] = {
+            "platt": platt.to_dict(),
+            "temperature": temp.to_dict(),
+            "temperature_splits": temp_splits_info,
+        }
         gnn_preds_cal[label_name] = cal_d
         gnn_sev_preds[label_name] = sev_d
         record_eval(label_name, raw_d, cal_d, sev_d, gnn_calibrators_out[label_name])
@@ -830,14 +844,14 @@ def main() -> None:
     hybrid = HybridEnsembleScorer()
     best_alpha = hybrid.fit_alpha(xgb_val_cal, gnn_val_cal["SiameseGATv2"], y_va_bin)
     log(f"HybridEnsemble optimal alpha (XGBoost weight) = {best_alpha:.2f}")
-    hyb_cal = {
-        r: hybrid.predict_proba(xgb_cal[r], gnn_preds_cal["SiameseGATv2"][r])
-        for r in ("S0", "S1", "S2")
-    }
-    hyb_sev = {
-        r: best_alpha * xgb_sev[r] + (1.0 - best_alpha) * gnn_sev_preds["SiameseGATv2"][r]
-        for r in ("S0", "S1", "S2")
-    }
+    hyb_cal = {}
+    hyb_sev = {}
+    for r in ("S0", "S1", "S2"):
+        p_h, s_h, _ = hybrid.predict_risk(
+            xgb_cal[r], gnn_preds_cal["SiameseGATv2"][r], xgb_sev[r], gnn_sev_preds["SiameseGATv2"][r]
+        )
+        hyb_cal[r] = p_h
+        hyb_sev[r] = s_h
     record_eval("HybridEnsemble", hyb_cal, hyb_cal, hyb_sev, hybrid.to_dict())
     (MODELS_DIR / "hybrid_ensemble.json").write_text(json.dumps(hybrid.to_dict(), indent=2), encoding="utf-8")
 
@@ -850,13 +864,14 @@ def main() -> None:
             rows.append({"model": mname, "regime": rname, **metrics})
     pd.DataFrame(rows).to_csv(OUT_DIR / "benchmark_table.csv", index=False)
 
-    # --- PU Negative Sampling Ablation: Uniform 1:1 vs Uniform 1:3 vs Degree-Matched 1:1 ---
-    log("Running PU negative sampling ablation (Uniform 1:1 vs Uniform 1:3 vs Degree-Matched 1:1)...")
+    # --- PU Negative Sampling Ablation: Uniform vs Degree-Matched at 1:1 & 1:3 ---
+    log("Running PU negative sampling ablation (Uniform & Degree-Matched at 1:1 & 1:3)...")
     ablation_out: dict[str, Any] = {}
     ablation_configs = [
         ("uniform_1to1", 1, "uniform"),
         ("uniform_1to3", 3, "uniform"),
         ("degree_matched_1to1", 1, "degree_matched"),
+        ("degree_matched_1to3", 3, "degree_matched"),
     ]
     for cfg_name, ratio, strat in ablation_configs:
         neg_tr = sample_negatives(bundle.train_pos, tr_drugs, tr_drugs, known_pos, ratio=ratio, strategy=strat, drug_degrees=bundle.train_degrees, seed=SEED)
