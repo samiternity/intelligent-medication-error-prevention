@@ -108,6 +108,8 @@ LIGHT_THEME_OVERRIDE_HTML = """
     border-color: #CBD5E1 !important;
   }
   .stApp button[data-testid^="stBaseButton-"],
+  .stApp button[kind="pills"],
+  .stApp button[kind="segmented_control"],
   .stApp [data-testid="stPopoverButton"],
   .stApp [data-testid="stExpander"] summary {
     background-color: #F8FAFC !important;
@@ -116,26 +118,44 @@ LIGHT_THEME_OVERRIDE_HTML = """
   }
   .stApp button[data-testid="stBaseButton-pillsActive"],
   .stApp button[data-testid="stBaseButton-segmented_controlActive"],
+  .stApp button[kind="pillsActive"],
+  .stApp button[kind="segmented_controlActive"],
   .stApp button[data-testid="stBaseButton-primary"] {
     background-color: #EFF6FF !important;
     color: #1D4ED8 !important;
     border-color: #1D4ED8 !important;
   }
+  .stApp [data-baseweb="select"],
   .stApp [data-baseweb="select"] > div,
+  .stApp [data-baseweb="select"] > div > div,
   .stApp [data-baseweb="base-input"],
-  .stApp [data-baseweb="input"] {
+  .stApp [data-baseweb="input"],
+  .stApp [data-baseweb="input"] input {
     background-color: #FFFFFF !important;
     color: #0F172A !important;
     border-color: #CBD5E1 !important;
   }
+  .stApp [data-baseweb="tag"] {
+    background-color: #1D4ED8 !important;
+    color: #FFFFFF !important;
+  }
+  .stApp [data-baseweb="tag"] span,
+  .stApp [data-baseweb="tag"] svg {
+    color: #FFFFFF !important;
+    fill: #FFFFFF !important;
+  }
   .stApp [data-baseweb="select"] svg,
   .stApp button[data-testid^="stBaseButton-"] span,
+  .stApp button[kind="pills"] p,
+  .stApp button[kind="segmented_control"] p,
   .stApp [data-testid="stPopoverButton"] span {
     color: #0F172A !important;
     fill: #0F172A !important;
   }
   .stApp button[data-testid="stBaseButton-pillsActive"] span,
-  .stApp button[data-testid="stBaseButton-segmented_controlActive"] span {
+  .stApp button[data-testid="stBaseButton-segmented_controlActive"] span,
+  .stApp button[kind="pillsActive"] p,
+  .stApp button[kind="segmented_controlActive"] p {
     color: #1D4ED8 !important;
   }
   .stApp [data-testid="stBaseButton-headerNoPadding"],
