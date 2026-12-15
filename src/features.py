@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Final
@@ -23,6 +24,31 @@ DESCRIPTOR_NAMES: Final[tuple[str, ...]] = ("MW", "LogP", "TPSA", "HBD", "HBA")
 ATOM_FEATURE_DIM: Final[int] = 31
 BOND_FEATURE_DIM: Final[int] = 6
 PAIR_FEATURE_DIM: Final[int] = MORGAN_NBITS * 3 + 1 + len(DESCRIPTOR_NAMES) * 2
+ATC_LEVEL1_LETTERS: Final[tuple[str, ...]] = (
+    "A",
+    "B",
+    "C",
+    "D",
+    "G",
+    "H",
+    "J",
+    "L",
+    "M",
+    "N",
+    "P",
+    "R",
+    "S",
+    "V",
+)
+_ATC_LEVEL1_INDEX: Final[dict[str, int]] = {
+    letter: idx for idx, letter in enumerate(ATC_LEVEL1_LETTERS)
+}
+ATC_PAIR_FEATURE_DIM: Final[int] = len(ATC_LEVEL1_LETTERS) * 3 + 5
+CHEMBERTA_PCA_DIM: Final[int] = 64
+CHEMBERTA_PAIR_FEATURE_DIM: Final[int] = CHEMBERTA_PCA_DIM * 3 + 1
+ENRICHED_PAIR_FEATURE_DIM: Final[int] = (
+    PAIR_FEATURE_DIM + ATC_PAIR_FEATURE_DIM + CHEMBERTA_PAIR_FEATURE_DIM
+)
 
 _ATOMIC_NUMBERS: Final[tuple[int, ...]] = (6, 7, 8, 9, 15, 16, 17, 35, 53)
 _DEGREES: Final[tuple[int, ...]] = (0, 1, 2, 3, 4, 5)
@@ -54,6 +80,8 @@ class DrugFeatures:
     fingerprint: np.ndarray
     descriptors: np.ndarray
     bit_info: dict[int, list[tuple[int, int]]]
+    atc_codes: tuple[str, ...] = ()
+    chemberta_emb: np.ndarray | None = None
 
 
 def sanitize_smiles(smiles: str) -> str | None:
@@ -205,6 +233,137 @@ def combine_pair_features(feat_a: DrugFeatures, feat_b: DrugFeatures) -> np.ndar
             np.abs(desc_a - desc_b),
         )
     ).astype(np.float32, copy=False)
+
+
+def encode_atc_level1(atc_codes: Sequence[str]) -> np.ndarray:
+    """Encode a drug's ATC codes as a 14-dim float32 multi-hot vector over Level-1 letters."""
+    vec = np.zeros((len(ATC_LEVEL1_LETTERS),), dtype=np.float32)
+    for code in atc_codes:
+        cleaned = code.strip().upper()
+        if not cleaned:
+            continue
+        idx = _ATC_LEVEL1_INDEX.get(cleaned[0])
+        if idx is not None:
+            vec[idx] = 1.0
+    return vec
+
+
+def _atc_prefix_set(codes: Sequence[str], prefix_len: int) -> set[str]:
+    return {
+        cleaned[:prefix_len]
+        for code in codes
+        if len(cleaned := code.strip().upper()) >= prefix_len
+    }
+
+
+def _jaccard_sets(set_a: set[str], set_b: set[str]) -> float:
+    union = set_a | set_b
+    if not union:
+        return 0.0
+    return float(len(set_a & set_b) / len(union))
+
+
+def combine_atc_pair_features(
+    codes_a: Sequence[str],
+    codes_b: Sequence[str],
+) -> np.ndarray:
+    """Combine ATC code sets into a strictly symmetric 47-dim float32 feature vector."""
+    l1_a = encode_atc_level1(codes_a)
+    l1_b = encode_atc_level1(codes_b)
+
+    l1_jaccard = _jaccard_sets(_atc_prefix_set(codes_a, 1), _atc_prefix_set(codes_b, 1))
+    l2_jaccard = _jaccard_sets(_atc_prefix_set(codes_a, 3), _atc_prefix_set(codes_b, 3))
+    l3_jaccard = _jaccard_sets(_atc_prefix_set(codes_a, 4), _atc_prefix_set(codes_b, 4))
+    l4_jaccard = _jaccard_sets(_atc_prefix_set(codes_a, 5), _atc_prefix_set(codes_b, 5))
+
+    has_a = any(code.strip() for code in codes_a)
+    has_b = any(code.strip() for code in codes_b)
+    both_have_atc = 1.0 if (has_a and has_b) else 0.0
+
+    scalars = np.array(
+        [l1_jaccard, l2_jaccard, l3_jaccard, l4_jaccard, both_have_atc],
+        dtype=np.float32,
+    )
+    return np.concatenate(
+        (
+            l1_a + l1_b,
+            np.abs(l1_a - l1_b),
+            l1_a * l1_b,
+            scalars,
+        )
+    ).astype(np.float32, copy=False)
+
+
+def combine_embedding_pair_features(
+    emb_a: np.ndarray | None,
+    emb_b: np.ndarray | None,
+    dim: int = CHEMBERTA_PCA_DIM,
+) -> np.ndarray:
+    """Combine two dense embeddings into a strictly symmetric (3*dim + 1,) float32 vector."""
+    if emb_a is None or emb_b is None:
+        return np.zeros((dim * 3 + 1,), dtype=np.float32)
+
+    arr_a = np.asarray(emb_a, dtype=np.float32).ravel()
+    arr_b = np.asarray(emb_b, dtype=np.float32).ravel()
+    if arr_a.shape != (dim,) or arr_b.shape != (dim,):
+        raise ValueError(
+            f"Expected embeddings of shape ({dim},), got {arr_a.shape} and {arr_b.shape}."
+        )
+
+    a64 = arr_a.astype(np.float64, copy=False)
+    b64 = arr_b.astype(np.float64, copy=False)
+    denom = float(np.linalg.norm(a64) * np.linalg.norm(b64))
+    cosine_sim = float(np.dot(a64, b64) / denom) if denom > 0.0 else 0.0
+
+    return np.concatenate(
+        (
+            arr_a + arr_b,
+            np.abs(arr_a - arr_b),
+            arr_a * arr_b,
+            np.array([cosine_sim], dtype=np.float32),
+        )
+    ).astype(np.float32, copy=False)
+
+
+def combine_enriched_pair_features(
+    feat_a: DrugFeatures,
+    feat_b: DrugFeatures,
+    chemberta_dim: int = CHEMBERTA_PCA_DIM,
+) -> np.ndarray:
+    """Combine base, ATC, and ChemBERTa pair features into a symmetric (6395,) float32 vector."""
+    base = combine_pair_features(feat_a, feat_b)
+    atc = combine_atc_pair_features(feat_a.atc_codes, feat_b.atc_codes)
+    emb = combine_embedding_pair_features(
+        feat_a.chemberta_emb,
+        feat_b.chemberta_emb,
+        dim=chemberta_dim,
+    )
+    return np.concatenate((base, atc, emb)).astype(np.float32, copy=False)
+
+
+def nearest_train_tanimoto(fp: np.ndarray, train_fps: np.ndarray) -> tuple[float, int]:
+    """Compute maximum Tanimoto similarity and index against a matrix of training fingerprints."""
+    train_arr = np.asarray(train_fps)
+    if train_arr.ndim != 2 or train_arr.shape[0] == 0:
+        return (0.0, -1)
+
+    query_bits = np.asarray(fp).ravel() > 0
+    if train_arr.shape[1] != query_bits.shape[0]:
+        raise ValueError(
+            f"Fingerprint width mismatch: query ({query_bits.shape[0]}) vs train ({train_arr.shape[1]})."
+        )
+
+    train_bits = train_arr > 0
+    inter = np.count_nonzero(train_bits & query_bits, axis=1)
+    union = np.count_nonzero(train_bits | query_bits, axis=1)
+    sims = np.divide(
+        inter,
+        union,
+        out=np.zeros((train_arr.shape[0],), dtype=np.float64),
+        where=union > 0,
+    )
+    best_idx = int(np.argmax(sims))
+    return (float(sims[best_idx]), best_idx)
 
 
 def feature_index_to_morgan_bit(

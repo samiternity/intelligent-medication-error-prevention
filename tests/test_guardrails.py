@@ -8,14 +8,24 @@ from pathlib import Path
 
 import pytest
 
+from src.catalog import (
+    BRAND_TO_GENERIC_ALIASES,
+    BUILTIN_CLINICAL_DRUGS,
+    GENERIC_TO_BRANDS,
+    resolve_brand_alias,
+)
 from src.guardrails import (
+    TALL_MAN_NAMES,
     ATCDuplicateAlert,
     GuardrailReport,
     LASAAlert,
+    RegimenStackingAlert,
     analyze_regimen_guardrails,
     check_atc_duplicates,
     check_lasa_risks,
+    check_regimen_stacking,
     compute_lasa_similarity,
+    format_tall_man,
     load_ismp_lasa_pairs,
 )
 
@@ -267,3 +277,134 @@ class TestRegimenGuardrailsOrchestrator:
         assert analyze_regimen_guardrails(
             regimen_a, SAMPLE_ATC_LOOKUP
         ) == analyze_regimen_guardrails(regimen_b, SAMPLE_ATC_LOOKUP)
+
+
+class TestTallManFormatting:
+    """Validate ISMP Tall-Man Lettering mapping and formatter."""
+
+    @pytest.mark.parametrize(
+        ("raw_name", "expected"),
+        [
+            ("Hydralazine", "hydrALAZINE"),
+            ("  hydroxyzine  ", "hydrOXYzine"),
+            ("PREDNISONE", "predniSONE"),
+            ("prednisolone", "prednisoLONE"),
+            ("Glipizide", "glipiZIDE"),
+            ("Glyburide", "glyBURIDE"),
+            ("Dopamine", "DOPamine"),
+            ("Dobutamine", "DOBUTamine"),
+            ("Amiodarone", "amioDAROne"),
+            ("Amlodipine", "amLODIPine"),
+        ],
+    )
+    def test_known_lasa_names_use_tall_man_casing(self, raw_name: str, expected: str) -> None:
+        assert format_tall_man(raw_name) == expected
+
+    def test_unknown_drug_returns_stripped_original(self) -> None:
+        assert format_tall_man("  Warfarin  ") == "Warfarin"
+
+    def test_tall_man_table_contains_core_ismp_pairs(self) -> None:
+        assert len(TALL_MAN_NAMES) >= 30
+        assert TALL_MAN_NAMES["tramadol"] == "traMADol"
+        assert TALL_MAN_NAMES["trazodone"] == "traZODone"
+
+
+class TestRegimenStackingAlerts:
+    """Validate deterministic WHO ATC multi-drug stacking rules."""
+
+    STACKING_ATC_LOOKUP: dict[str, list[str]] = {
+        "Ibuprofen": ["M01AE01"],
+        "Lisinopril": ["C09AA03"],
+        "Losartan": ["C09CA01"],
+        "Furosemide": ["C03CA01"],
+        "Hydrochlorothiazide": ["C03AA03"],
+        "Sertraline": ["N06AB06"],
+        "Fluoxetine": ["N06AB03"],
+        "Venlafaxine": ["N06AX16"],
+        "Tramadol": ["N02AX02"],
+        "Sumatriptan": ["N02CC01"],
+        "Phenelzine": ["N06AF03"],
+        "Amiodarone": ["C01BD01"],
+        "Azithromycin": ["J01FA10"],
+        "Ciprofloxacin": ["J01MA02"],
+        "Haloperidol": ["N05AD01"],
+        "Ondansetron": ["A04AA01"],
+    }
+
+    def test_triple_whammy_triggers_high_severity(self) -> None:
+        alerts = check_regimen_stacking(
+            ["Ibuprofen", "Lisinopril", "Furosemide"], self.STACKING_ATC_LOOKUP
+        )
+        assert len(alerts) == 1
+        alert = alerts[0]
+        assert isinstance(alert, RegimenStackingAlert)
+        assert alert.rule_id == "triple_whammy"
+        assert alert.severity == "High"
+        assert set(alert.drugs) == {"Ibuprofen", "Lisinopril", "Furosemide"}
+
+    def test_triple_whammy_requires_all_three_classes(self) -> None:
+        assert check_regimen_stacking(["Ibuprofen", "Lisinopril"], self.STACKING_ATC_LOOKUP) == []
+
+    def test_serotonin_stacking_two_classes_moderate_three_drugs_high(self) -> None:
+        mod_alerts = check_regimen_stacking(["Sertraline", "Tramadol"], self.STACKING_ATC_LOOKUP)
+        assert len(mod_alerts) == 1
+        assert mod_alerts[0].rule_id == "serotonin_stacking"
+        assert mod_alerts[0].severity == "Moderate"
+
+        high_alerts = check_regimen_stacking(
+            ["Sertraline", "Venlafaxine", "Tramadol"], self.STACKING_ATC_LOOKUP
+        )
+        assert len(high_alerts) == 1
+        assert high_alerts[0].rule_id == "serotonin_stacking"
+        assert high_alerts[0].severity == "High"
+
+    def test_serotonin_same_class_pair_does_not_trigger_stacking(self) -> None:
+        assert check_regimen_stacking(["Sertraline", "Fluoxetine"], self.STACKING_ATC_LOOKUP) == []
+
+    def test_qt_stacking_moderate_vs_high_with_class_iii_or_three_drugs(self) -> None:
+        mod_alerts = check_regimen_stacking(
+            ["Azithromycin", "Ciprofloxacin"], self.STACKING_ATC_LOOKUP
+        )
+        assert len(mod_alerts) == 1
+        assert mod_alerts[0].rule_id == "qt_prolongation_stacking"
+        assert mod_alerts[0].severity == "Moderate"
+
+        c01bd_alerts = check_regimen_stacking(
+            ["Amiodarone", "Azithromycin"], self.STACKING_ATC_LOOKUP
+        )
+        assert len(c01bd_alerts) == 1
+        assert c01bd_alerts[0].rule_id == "qt_prolongation_stacking"
+        assert c01bd_alerts[0].severity == "High"
+
+        three_drug_alerts = check_regimen_stacking(
+            ["Azithromycin", "Ciprofloxacin", "Ondansetron"], self.STACKING_ATC_LOOKUP
+        )
+        assert len(three_drug_alerts) == 1
+        assert three_drug_alerts[0].severity == "High"
+
+    def test_analyze_regimen_guardrails_populates_stacking_alerts_with_builtins(self) -> None:
+        builtin_atc = {name: meta["atc_codes"] for name, meta in BUILTIN_CLINICAL_DRUGS.items()}
+        report = analyze_regimen_guardrails(
+            ["Ibuprofen", "Lisinopril", "Furosemide"],
+            builtin_atc,
+        )
+        assert any(a.rule_id == "triple_whammy" for a in report.stacking_alerts)
+
+
+class TestBrandAliasResolution:
+    """Validate clinical brand-to-generic alias mapping and reverse lookup."""
+
+    def test_brand_to_generic_resolution_case_insensitive(self) -> None:
+        assert resolve_brand_alias("Advil") == "ibuprofen"
+        assert resolve_brand_alias("  LASIX ") == "furosemide"
+        assert resolve_brand_alias("Coumadin") == "warfarin"
+        assert resolve_brand_alias("UnknownDrug") == "UnknownDrug"
+
+    def test_generic_to_brands_reverse_mapping_sorted_title_case(self) -> None:
+        assert GENERIC_TO_BRANDS["ibuprofen"] == ("Advil", "Motrin")
+        assert GENERIC_TO_BRANDS["warfarin"] == ("Coumadin", "Jantoven")
+        assert len(BRAND_TO_GENERIC_ALIASES) >= 50
+
+    def test_furosemide_in_builtin_clinical_drugs(self) -> None:
+        assert "Furosemide" in BUILTIN_CLINICAL_DRUGS
+        assert BUILTIN_CLINICAL_DRUGS["Furosemide"]["atc_codes"] == ["C03CA01"]

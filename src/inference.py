@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +15,13 @@ import torch
 from torch_geometric.data import Batch, Data
 
 from src import SEVERITY_LABELS
-from src.catalog import BUILTIN_CLINICAL_DRUGS, normalize_drug_name
-from src.evaluate import PlattCalibrator, TemperatureCalibrator, compute_risk_index
+from src.catalog import BUILTIN_CLINICAL_DRUGS, normalize_drug_name, resolve_brand_alias
+from src.evaluate import (
+    PlattCalibrator,
+    RegimeCalibrator,
+    TemperatureCalibrator,
+    compute_risk_index,
+)
 from src.explainability import (
     PairExplanation,
     explain_pair_gnn_attention,
@@ -24,10 +29,14 @@ from src.explainability import (
     render_pair_explanation_svgs,
 )
 from src.features import (
+    CHEMBERTA_PCA_DIM,
+    ENRICHED_PAIR_FEATURE_DIM,
     PAIR_FEATURE_DIM,
     DrugFeatures,
+    combine_enriched_pair_features,
     combine_pair_features,
     compute_drug_features,
+    nearest_train_tanimoto,
     sanitize_smiles,
     smiles_to_pyg_data,
     tanimoto_similarity,
@@ -173,6 +182,8 @@ class PairAnalysis:
     risk_index: float
     model_used: str
     known_ddinter_severity: str | None
+    min_train_tanimoto: float = 1.0
+    confidence_tier: str = "Warm (S0)"
 
 
 @dataclass(frozen=True)
@@ -210,6 +221,26 @@ def _determine_regime_badge(split_a: str, split_b: str) -> str:
     if in_train_a or in_train_b:
         return REGIME_S1
     return REGIME_S2
+
+
+def _regime_key(regime_badge: str) -> str:
+    """Map a display regime badge string to its short calibrator key ('S0', 'S1', or 'S2')."""
+    if regime_badge == REGIME_S0:
+        return "S0"
+    if regime_badge == REGIME_S1:
+        return "S1"
+    return "S2"
+
+
+def _compute_confidence_tier(regime: str, known_sev: str | None) -> str:
+    """Derive human-readable OOD trust tier from DDInter lookup and generalization regime."""
+    if known_sev is not None:
+        return "Known DDInter"
+    if regime == REGIME_S0:
+        return "Warm (S0)"
+    if regime == REGIME_S1:
+        return "Half-Cold (S1)"
+    return "Cold (S2) — verify manually"
 
 
 def _normalize_severity_tuple(probs: np.ndarray | tuple[float, float, float]) -> tuple[float, float, float]:
@@ -259,6 +290,19 @@ def _load_calibrator_from_entry(
     return None
 
 
+def _load_regime_calibrator_from_entry(entry: dict[str, Any] | None) -> RegimeCalibrator | None:
+    """Restore a RegimeCalibrator from a serialized GNN calibrator entry when present."""
+    if not isinstance(entry, dict):
+        return None
+    rc_data = entry.get("regime_calibrator")
+    if isinstance(rc_data, dict):
+        try:
+            return RegimeCalibrator.from_dict(rc_data)
+        except Exception as exc:
+            logger.warning("Failed to restore RegimeCalibrator: %s", exc)
+    return None
+
+
 class IMEPInferenceEngine:
     """End-to-end CPU inference engine combining ML models, guardrails, ATC swaps, and XAI.
 
@@ -281,7 +325,15 @@ class IMEPInferenceEngine:
         self._gin_model: SiameseMolecularGNN | None = None
         self._gatv2_calibrator: PlattCalibrator | TemperatureCalibrator | None = None
         self._gin_calibrator: PlattCalibrator | TemperatureCalibrator | None = None
+        self._gatv2_regime_calibrator: RegimeCalibrator | None = None
+        self._gin_regime_calibrator: RegimeCalibrator | None = None
         self._hybrid_scorer: HybridEnsembleScorer = HybridEnsembleScorer(alpha=0.5)
+
+        # Optional ChemBERTa PCA-64 embeddings and lazy training-drug index for OOD Tanimoto
+        self._chemberta_embeddings: dict[str, np.ndarray] = {}
+        self._train_fps: np.ndarray | None = None
+        self._train_drug_names: list[str] = []
+        self._train_chemberta: np.ndarray | None = None
 
         # In-memory performance caches (features, PyG graphs, GNN embeddings, pair scores, SHAP)
         self._feature_cache: dict[str, DrugFeatures] = {}
@@ -420,6 +472,17 @@ class IMEPInferenceEngine:
             except Exception as exc:
                 logger.warning("Could not load %s: %s", lookup_path, exc)
 
+        chemberta_path = self.artifacts_dir / "chemberta_embeddings.npz"
+        if chemberta_path.exists():
+            try:
+                with np.load(chemberta_path, allow_pickle=False) as npz:
+                    for key in npz.files:
+                        arr = np.asarray(npz[key], dtype=np.float32).reshape(-1)
+                        if arr.size == CHEMBERTA_PCA_DIM:
+                            self._chemberta_embeddings[str(key).strip().lower()] = arr
+            except Exception as exc:
+                logger.warning("Could not load %s: %s", chemberta_path, exc)
+
     def _add_catalog_entry(self, badge: DrugRegimeBadge) -> None:
         """Insert or update a drug entry in the case-insensitive catalog and ATC lookup."""
         key = badge.drug_name.strip().lower()
@@ -436,6 +499,9 @@ class IMEPInferenceEngine:
         if xgb_path.exists():
             try:
                 xgb_model = XGBoostDDI.load(xgb_path)
+                # Backward compatibility with v1 pickled XGBoostDDI artifacts lacking regime_calibrator.
+                if not hasattr(xgb_model, "regime_calibrator"):
+                    xgb_model.regime_calibrator = None
                 # Use single-threaded prediction on CPU to avoid thread-pool overhead on small batches.
                 if xgb_model.binary_model is not None:
                     xgb_model.binary_model.set_params(n_jobs=1, device="cpu")
@@ -470,6 +536,12 @@ class IMEPInferenceEngine:
                     self._gin_calibrator = _load_calibrator_from_entry(
                         cal_payload.get("SiameseGIN")
                     )
+                    self._gatv2_regime_calibrator = _load_regime_calibrator_from_entry(
+                        cal_payload.get("SiameseGATv2")
+                    )
+                    self._gin_regime_calibrator = _load_regime_calibrator_from_entry(
+                        cal_payload.get("SiameseGIN")
+                    )
             except Exception as exc:
                 logger.warning("Failed to load GNN calibrators %s: %s", cal_path, exc)
 
@@ -486,7 +558,7 @@ class IMEPInferenceEngine:
         return sorted((badge.drug_name for badge in self._catalog.values()), key=lambda s: (s.lower(), s))
 
     def get_drug_badge(self, drug_name: str) -> DrugRegimeBadge:
-        """Resolve a drug name (case-insensitively) to its catalog ``DrugRegimeBadge``."""
+        """Resolve a drug name or brand alias (case-insensitively) to its catalog ``DrugRegimeBadge``."""
         cleaned = drug_name.strip()
         if not cleaned:
             raise ValueError("Drug name must be non-empty.")
@@ -494,6 +566,9 @@ class IMEPInferenceEngine:
         badge = self._catalog.get(key)
         if badge is not None:
             return badge
+        aliased = resolve_brand_alias(cleaned)
+        if aliased and aliased in self._catalog:
+            return self._catalog[aliased]
         norm = normalize_drug_name(cleaned)
         if norm and norm in self._catalog:
             return self._catalog[norm]
@@ -572,19 +647,124 @@ class IMEPInferenceEngine:
             return _FALLBACK_REFERENCE_SEVERITIES.get(key)
         return None
 
+    def _ensure_train_index(self) -> None:
+        """Lazily build the training-drug ECFP4 matrix and aligned ChemBERTa matrix."""
+        if self._train_fps is not None:
+            return
+        train_badges = sorted(
+            (b for b in self._catalog.values() if b.split == "train"),
+            key=lambda b: (b.drug_name.lower(), b.drug_name),
+        )
+        self._train_drug_names = [b.drug_name for b in train_badges]
+        if not train_badges:
+            self._train_fps = np.zeros((0, 2048), dtype=np.float32)
+            self._train_chemberta = None
+            return
+        fps = [self._get_drug_features(b.canonical_smiles).fingerprint for b in train_badges]
+        self._train_fps = np.stack(fps, axis=0).astype(np.float32)
+        if self._chemberta_embeddings:
+            self._train_chemberta = np.stack(
+                [
+                    self._chemberta_embeddings.get(
+                        b.drug_name.lower(),
+                        np.zeros((CHEMBERTA_PCA_DIM,), dtype=np.float32),
+                    )
+                    for b in train_badges
+                ],
+                axis=0,
+            ).astype(np.float32)
+        else:
+            self._train_chemberta = None
+
+    def _get_nearest_train_tanimoto(self, badge: DrugRegimeBadge) -> float:
+        """Return max ECFP4 Tanimoto similarity to any training drug (1.0 for train drugs)."""
+        if badge.split == "train":
+            return 1.0
+        self._ensure_train_index()
+        if self._train_fps is None or self._train_fps.shape[0] == 0:
+            return 0.0
+        feat = self._get_drug_features(badge.canonical_smiles)
+        sim, _ = nearest_train_tanimoto(feat.fingerprint, self._train_fps)
+        return float(sim)
+
+    def _get_chemberta_embedding(self, badge: DrugRegimeBadge) -> np.ndarray:
+        """Fetch ChemBERTa PCA-64 embedding or impute via top-5 Tanimoto-weighted average."""
+        direct = self._chemberta_embeddings.get(badge.drug_name.lower())
+        if direct is not None:
+            return direct
+        if not self._chemberta_embeddings:
+            return np.zeros((CHEMBERTA_PCA_DIM,), dtype=np.float32)
+        self._ensure_train_index()
+        if (
+            self._train_fps is None
+            or self._train_fps.shape[0] == 0
+            or self._train_chemberta is None
+        ):
+            return np.zeros((CHEMBERTA_PCA_DIM,), dtype=np.float32)
+        fp = self._get_drug_features(badge.canonical_smiles).fingerprint.astype(np.float32)
+        inter = self._train_fps @ fp
+        union = self._train_fps.sum(axis=1) + float(fp.sum()) - inter
+        sims = np.where(union > 0.0, inter / np.maximum(union, 1e-12), 0.0)
+        k = min(5, int(sims.shape[0]))
+        top_idx = np.argpartition(sims, -k)[-k:]
+        weights = np.maximum(sims[top_idx], 0.0)
+        w_sum = float(weights.sum())
+        if w_sum <= 1e-12:
+            return np.zeros((CHEMBERTA_PCA_DIM,), dtype=np.float32)
+        imputed = (weights[:, None] * self._train_chemberta[top_idx]).sum(axis=0) / w_sum
+        return imputed.astype(np.float32)
+
+    def _build_xgb_pair_vector(
+        self,
+        ba: DrugRegimeBadge,
+        bb: DrugRegimeBadge,
+    ) -> np.ndarray:
+        """Build 6155-dim or 6395-dim enriched pair vector matching the loaded XGBoost model."""
+        expected_dim = PAIR_FEATURE_DIM
+        if self._xgb_model is not None and self._xgb_model.binary_model is not None:
+            expected_dim = int(
+                getattr(self._xgb_model.binary_model, "n_features_in_", PAIR_FEATURE_DIM)
+            )
+        feat_a = self._get_drug_features(ba.canonical_smiles)
+        feat_b = self._get_drug_features(bb.canonical_smiles)
+        if expected_dim == ENRICHED_PAIR_FEATURE_DIM:
+            ea = replace(
+                feat_a,
+                atc_codes=list(ba.atc_codes),
+                chemberta_emb=self._get_chemberta_embedding(ba),
+            )
+            eb = replace(
+                feat_b,
+                atc_codes=list(bb.atc_codes),
+                chemberta_emb=self._get_chemberta_embedding(bb),
+            )
+            return combine_enriched_pair_features(ea, eb)
+        return combine_pair_features(feat_a, feat_b)
+
     def _predict_xgb_batch(
         self,
         badges_pairs: list[tuple[DrugRegimeBadge, DrugRegimeBadge]],
     ) -> tuple[np.ndarray, np.ndarray]:
         """Vectorized calibrated XGBoost binary + 3-class severity inference for a batch of pairs."""
         assert self._xgb_model is not None
-        n = len(badges_pairs)
-        X = np.empty((n, PAIR_FEATURE_DIM), dtype=np.float32)
-        for idx, (ba, bb) in enumerate(badges_pairs):
-            feat_a = self._get_drug_features(ba.canonical_smiles)
-            feat_b = self._get_drug_features(bb.canonical_smiles)
-            X[idx] = combine_pair_features(feat_a, feat_b)
-        ddi_probs = np.asarray(self._xgb_model.predict_proba(X), dtype=np.float64).reshape(-1)
+        X = np.stack(
+            [self._build_xgb_pair_vector(ba, bb) for ba, bb in badges_pairs],
+            axis=0,
+        ).astype(np.float32)
+        regime_keys = [_regime_key(_determine_regime_badge(ba.split, bb.split)) for ba, bb in badges_pairs]
+        unique_regimes = set(regime_keys)
+        if len(unique_regimes) == 1:
+            reg_key = next(iter(unique_regimes))
+            ddi_probs = np.asarray(
+                self._xgb_model.predict_proba(X, regime=reg_key), dtype=np.float64
+            ).reshape(-1)
+        else:
+            ddi_probs = np.empty((len(badges_pairs),), dtype=np.float64)
+            for reg_key in unique_regimes:
+                idxs = [i for i, rk in enumerate(regime_keys) if rk == reg_key]
+                ddi_probs[idxs] = np.asarray(
+                    self._xgb_model.predict_proba(X[idxs], regime=reg_key), dtype=np.float64
+                ).reshape(-1)
         sev_probs = np.asarray(self._xgb_model.predict_severity_proba(X), dtype=np.float64)
         return np.clip(ddi_probs, 0.0, 1.0), sev_probs
 
@@ -594,6 +774,7 @@ class IMEPInferenceEngine:
         model: SiameseMolecularGNN,
         calibrator: PlattCalibrator | TemperatureCalibrator | None,
         badges_pairs: list[tuple[DrugRegimeBadge, DrugRegimeBadge]],
+        regime_calibrator: RegimeCalibrator | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Vectorized Siamese GNN inference reusing cached per-drug encoder embeddings."""
         emb_a = torch.cat(
@@ -612,7 +793,15 @@ class IMEPInferenceEngine:
             raw_probs = torch.sigmoid(ddi_logits).detach().cpu().numpy().astype(np.float64).reshape(-1)
             sev_probs = torch.softmax(sev_logits, dim=-1).detach().cpu().numpy().astype(np.float64)
 
-        if calibrator is not None:
+        if regime_calibrator is not None:
+            regime_keys = [
+                _regime_key(_determine_regime_badge(ba.split, bb.split)) for ba, bb in badges_pairs
+            ]
+            cal_probs = np.empty_like(raw_probs)
+            for reg_key in set(regime_keys):
+                idxs = [i for i, rk in enumerate(regime_keys) if rk == reg_key]
+                cal_probs[idxs] = regime_calibrator.transform(raw_probs[idxs], regime=reg_key)
+        elif calibrator is not None:
             cal_probs = calibrator.transform(raw_probs)
         else:
             cal_probs = raw_probs
@@ -687,7 +876,11 @@ class IMEPInferenceEngine:
             if mode == MODEL_MODE_HYBRID and self._xgb_model is not None and self._gatv2_model is not None:
                 p_xgb, s_xgb = self._predict_xgb_batch(uncached_badges)
                 p_gat, s_gat = self._predict_gnn_batch(
-                    "gatv2", self._gatv2_model, self._gatv2_calibrator, uncached_badges
+                    "gatv2",
+                    self._gatv2_model,
+                    self._gatv2_calibrator,
+                    uncached_badges,
+                    regime_calibrator=self._gatv2_regime_calibrator,
                 )
                 alpha = float(self._hybrid_scorer.alpha)
                 ddi_probs, sev_probs, _ = self._hybrid_scorer.predict_risk(p_xgb, p_gat, s_xgb, s_gat)
@@ -702,7 +895,11 @@ class IMEPInferenceEngine:
                 )
             elif mode in (MODEL_MODE_GATV2, MODEL_MODE_HYBRID) and self._gatv2_model is not None:
                 ddi_probs, sev_probs = self._predict_gnn_batch(
-                    "gatv2", self._gatv2_model, self._gatv2_calibrator, uncached_badges
+                    "gatv2",
+                    self._gatv2_model,
+                    self._gatv2_calibrator,
+                    uncached_badges,
+                    regime_calibrator=self._gatv2_regime_calibrator,
                 )
                 model_used = (
                     MODEL_MODE_GATV2
@@ -711,7 +908,11 @@ class IMEPInferenceEngine:
                 )
             elif mode == MODEL_MODE_GIN and self._gin_model is not None:
                 ddi_probs, sev_probs = self._predict_gnn_batch(
-                    "gin", self._gin_model, self._gin_calibrator, uncached_badges
+                    "gin",
+                    self._gin_model,
+                    self._gin_calibrator,
+                    uncached_badges,
+                    regime_calibrator=self._gin_regime_calibrator,
                 )
                 model_used = MODEL_MODE_GIN
             else:
@@ -739,6 +940,11 @@ class IMEPInferenceEngine:
                     # Hybrid guardrail escalation: preserve raw ML ddi_prob, elevate severity warning
                     sev_label = "Major"
                     risk_val = max(risk_val, float(compute_risk_index(max(prob_val, 0.75), np.asarray([0.05, 0.15, 0.80]))))
+                min_tan = min(
+                    self._get_nearest_train_tanimoto(ba),
+                    self._get_nearest_train_tanimoto(bb),
+                )
+                conf_tier = _compute_confidence_tier(regime, known_sev)
                 analysis = PairAnalysis(
                     drug_a=ba.drug_name,
                     drug_b=bb.drug_name,
@@ -749,6 +955,8 @@ class IMEPInferenceEngine:
                     risk_index=risk_val,
                     model_used=model_used,
                     known_ddinter_severity=known_sev,
+                    min_train_tanimoto=min_tan,
+                    confidence_tier=conf_tier,
                 )
                 ckey = (ba.drug_name.lower(), bb.drug_name.lower(), mode)
                 self._pair_cache[ckey] = analysis
@@ -936,12 +1144,14 @@ class IMEPInferenceEngine:
 
         if effective == "shap":
             assert self._xgb_model is not None and self._xgb_model.binary_model is not None
+            pair_vec = self._build_xgb_pair_vector(badge_a, badge_b)
             explanation = explain_pair_shap(
                 xgb_model=self._xgb_model.binary_model,
                 drug_a_name=badge_a.drug_name,
                 smiles_a=badge_a.canonical_smiles,
                 drug_b_name=badge_b.drug_name,
                 smiles_b=badge_b.canonical_smiles,
+                pair_vec=pair_vec,
             )
         elif effective == "gatv2":
             assert self._gatv2_model is not None

@@ -44,6 +44,10 @@ def install_packages() -> None:
         "metaphone>=0.6",
         "xgboost>=2.0",
     ]
+    try:
+        import transformers  # noqa: F401
+    except ImportError:
+        pkgs.append("transformers>=4.40")
     print("[SETUP] Installing dependencies...", flush=True)
     subprocess.check_call(
         [sys.executable, "-m", "pip", "install", "-q", *pkgs],
@@ -73,6 +77,8 @@ import pandas as pd  # noqa: E402
 import requests  # noqa: E402
 from rdkit import Chem  # noqa: E402
 from rdkit.Chem.Scaffolds import MurckoScaffold  # noqa: E402
+from sklearn.decomposition import PCA  # noqa: E402
+from sklearn.model_selection import train_test_split  # noqa: E402
 from torch.utils.data import DataLoader  # noqa: E402
 
 from src import SEED, SEVERITY_LABELS  # noqa: E402
@@ -93,13 +99,16 @@ from src.dataset import (  # noqa: E402
 )
 from src.evaluate import (  # noqa: E402
     PlattCalibrator,
+    RegimeCalibrator,
     TemperatureCalibrator,
     evaluate_regime,
     extract_error_cases,
 )
 from src.features import (  # noqa: E402
+    ENRICHED_PAIR_FEATURE_DIM,
     PAIR_FEATURE_DIM,
     DrugFeatures,
+    combine_enriched_pair_features,
     combine_pair_features,
     compute_drug_features,
     sanitize_smiles,
@@ -262,18 +271,124 @@ def resolve_smiles_pubchem_fast(drug_names: list[str], max_queries: int = 850) -
     return resolved
 
 
+def compute_chemberta_pca_embeddings(
+    drug_to_smiles: dict[str, str],
+    train_drugs: set[str],
+    device: str,
+    n_components: int = 64,
+    seed: int = SEED,
+) -> dict[str, np.ndarray]:
+    """Encode canonical SMILES with ChemBERTa-77M-MTR and fit PCA strictly on train_drugs."""
+    drug_names = sorted(drug_to_smiles.keys())
+    n_drugs = len(drug_names)
+    train_mask = np.array([d in train_drugs for d in drug_names], dtype=bool)
+    out_npz = OUT_DIR / "chemberta_embeddings.npz"
+
+    if n_drugs == 0:
+        np.savez_compressed(
+            out_npz,
+            drug_names=np.array([], dtype=str),
+            embeddings=np.zeros((0, n_components), dtype=np.float32),
+            train_mask=np.array([], dtype=bool),
+        )
+        return {}
+
+    try:
+        from transformers import AutoModel, AutoTokenizer
+
+        model_name = "DeepChem/ChemBERTa-77M-MTR"
+        log(f"Loading {model_name} on {device} for {n_drugs} drugs...")
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+        encoder = AutoModel.from_pretrained(model_name).to(device).eval()
+
+        smiles_list = [drug_to_smiles[d] for d in drug_names]
+        batch_size = 64
+        raw_chunks: list[np.ndarray] = []
+        with torch.no_grad():
+            for i in range(0, n_drugs, batch_size):
+                batch_smiles = smiles_list[i : i + batch_size]
+                enc = tokenizer(
+                    batch_smiles,
+                    padding=True,
+                    truncation=True,
+                    max_length=512,
+                    return_tensors="pt",
+                )
+                enc = {k: v.to(device) for k, v in enc.items()}
+                outputs = encoder(**enc)
+                token_emb = outputs.last_hidden_state
+                mask = enc["attention_mask"].unsqueeze(-1).float()
+                pooled = (token_emb * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-6)
+                pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
+                raw_chunks.append(pooled.cpu().numpy().astype(np.float32))
+
+        raw_embs = np.vstack(raw_chunks)
+        del encoder, tokenizer
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        train_embs = raw_embs[train_mask]
+        if len(train_embs) < 2:
+            log("[WARN] Fewer than 2 train_drugs for ChemBERTa PCA; falling back to zeros.")
+            reduced = np.zeros((n_drugs, n_components), dtype=np.float32)
+        else:
+            effective_k = min(n_components, train_embs.shape[0], train_embs.shape[1])
+            pca = PCA(n_components=effective_k, random_state=seed)
+            pca.fit(train_embs)
+            proj = pca.transform(raw_embs).astype(np.float32)
+            if effective_k < n_components:
+                reduced = np.zeros((n_drugs, n_components), dtype=np.float32)
+                reduced[:, :effective_k] = proj
+            else:
+                reduced = proj
+            explained = float(np.sum(pca.explained_variance_ratio_))
+            log(
+                f"ChemBERTa-77M-MTR PCA-{n_components} fitted on {len(train_embs)} train drugs "
+                f"(explained variance={explained:.3f})."
+            )
+    except Exception as exc:
+        log(f"[WARN] ChemBERTa embedding extraction failed ({exc}); falling back to zero vectors.")
+        reduced = np.zeros((n_drugs, n_components), dtype=np.float32)
+
+    np.savez_compressed(
+        out_npz,
+        drug_names=np.array(drug_names, dtype=str),
+        embeddings=reduced,
+        train_mask=train_mask,
+    )
+    return {d: reduced[i] for i, d in enumerate(drug_names)}
+
+
 def build_feature_matrix(
     df: pd.DataFrame,
     drug_to_feat: dict[str, DrugFeatures],
+    enriched: bool = True,
 ) -> np.ndarray:
     """Fast vectorized assembly of symmetric pair matrices."""
     n = len(df)
-    X = np.empty((n, PAIR_FEATURE_DIM), dtype=np.float32)
+    dim = ENRICHED_PAIR_FEATURE_DIM if enriched else PAIR_FEATURE_DIM
+    X = np.empty((n, dim), dtype=np.float32)
     a_list = df["drug_a"].tolist()
     b_list = df["drug_b"].tolist()
+    combiner = combine_enriched_pair_features if enriched else combine_pair_features
     for i, (da, db) in enumerate(zip(a_list, b_list)):
-        X[i] = combine_pair_features(drug_to_feat[da], drug_to_feat[db])
+        X[i] = combiner(drug_to_feat[da], drug_to_feat[db])
     return X
+
+
+def stratified_train_val_split(
+    df: pd.DataFrame,
+    val_frac: float = 0.10,
+    seed: int = SEED,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Deterministically carve a stratified warm-validation slice strictly from train_df."""
+    fit_df, warm_val_df = train_test_split(
+        df,
+        test_size=val_frac,
+        stratify=df["label"],
+        random_state=seed,
+    )
+    return fit_df.reset_index(drop=True), warm_val_df.reset_index(drop=True)
 
 
 def subsample_df(df: pd.DataFrame, max_rows: int, seed: int = SEED) -> pd.DataFrame:
@@ -352,11 +467,11 @@ def run_pytdc_secondary_benchmark(device: str) -> dict[str, Any]:
         s2_df = assemble_split_dataset(bundle.s2_pos, s2_neg)
 
         feat_cache = {d: compute_drug_features(s) for d, s in smi_map.items()}
-        X_tr = build_feature_matrix(tr_df, feat_cache)
-        X_va = build_feature_matrix(va_df, feat_cache)
-        X_s0 = build_feature_matrix(s0_df, feat_cache)
-        X_s1 = build_feature_matrix(s1_df, feat_cache)
-        X_s2 = build_feature_matrix(s2_df, feat_cache)
+        X_tr = build_feature_matrix(tr_df, feat_cache, enriched=False)
+        X_va = build_feature_matrix(va_df, feat_cache, enriched=False)
+        X_s0 = build_feature_matrix(s0_df, feat_cache, enriched=False)
+        X_s1 = build_feature_matrix(s1_df, feat_cache, enriched=False)
+        X_s2 = build_feature_matrix(s2_df, feat_cache, enriched=False)
 
         # 1. Drug-Degree Baseline
         deg_model = DrugDegreeBaseline(seed=SEED)
@@ -588,27 +703,57 @@ def main() -> None:
     (OUT_DIR / "splits_summary.json").write_text(json.dumps(splits_summary, indent=2), encoding="utf-8")
     log(f"Splits built: {splits_summary}")
 
-    # Precompute molecular features & PyG graphs once per unique drug
+    # Precompute molecular features, ChemBERTa PCA-64 embeddings, ATC codes & PyG graphs once per unique drug
     drug_to_smiles = dict(zip(catalog_df["drug_name"], catalog_df["smiles"]))
+    drug_to_atc: dict[str, list[str]] = {}
+    for dname, raw_atcs in zip(catalog_df["drug_name"], catalog_df["atc_codes"].fillna("")):
+        codes = [c.strip() for c in str(raw_atcs).split("|") if c.strip()]
+        drug_to_atc[str(dname)] = codes
+
     used_drugs = sorted(set(ddi_df["drug_a"]) | set(ddi_df["drug_b"]))
-    drug_to_feat = {d: compute_drug_features(drug_to_smiles[d]) for d in used_drugs}
+    chemberta_embs = compute_chemberta_pca_embeddings(
+        {d: drug_to_smiles[d] for d in used_drugs},
+        train_drugs=set(bundle.train_drugs),
+        device=device,
+        n_components=64,
+        seed=SEED,
+    )
+    drug_to_feat: dict[str, DrugFeatures] = {}
+    for d in used_drugs:
+        feat = compute_drug_features(drug_to_smiles[d])
+        feat.atc_codes = drug_to_atc.get(d, [])
+        feat.chemberta_emb = chemberta_embs.get(d)
+        drug_to_feat[d] = feat
     graph_cache = build_graph_cache({d: drug_to_smiles[d] for d in used_drugs})
-    log(f"Precomputed ECFP4 + descriptors + PyG graphs for {len(used_drugs)} drugs.")
+    log(
+        f"Precomputed ECFP4 + descriptors + ATC + ChemBERTa-PCA64 ({ENRICHED_PAIR_FEATURE_DIM}D) "
+        f"+ PyG graphs for {len(used_drugs)} drugs."
+    )
+
+    # Leakage-free 10% warm-validation slice carved strictly from train_df (never touching S0/S1/S2!)
+    train_fit_df, warm_val_df = stratified_train_val_split(train_df, val_frac=0.10, seed=SEED)
+    log(
+        f"Carved leakage-free warm-val split from train_df: "
+        f"train_fit={len(train_fit_df):,}, warm_val={len(warm_val_df):,}."
+    )
 
     # Memory-safe matrix caps for classical models (while keeping test splits full/representative)
-    tr_cls_df = subsample_df(train_df, 110_000, seed=SEED)
+    tr_cls_df = subsample_df(train_fit_df, 110_000, seed=SEED)
+    warm_val_cls_df = subsample_df(warm_val_df, 25_000, seed=SEED)
     va_cls_df = subsample_df(val_df, 35_000, seed=SEED)
     s0_eval_df = subsample_df(s0_df, 35_000, seed=SEED)
     s1_eval_df = subsample_df(s1_df, 40_000, seed=SEED)
     s2_eval_df = s2_df.reset_index(drop=True)
 
-    log("Building symmetric tabular matrices for classical models...")
+    log("Building enriched symmetric tabular matrices for classical models...")
     X_tr = build_feature_matrix(tr_cls_df, drug_to_feat)
+    X_warm_val = build_feature_matrix(warm_val_cls_df, drug_to_feat)
     X_va = build_feature_matrix(va_cls_df, drug_to_feat)
     X_s0 = build_feature_matrix(s0_eval_df, drug_to_feat)
     X_s1 = build_feature_matrix(s1_eval_df, drug_to_feat)
     X_s2 = build_feature_matrix(s2_eval_df, drug_to_feat)
     y_tr_bin, y_tr_sev = tr_cls_df["label"].to_numpy(), tr_cls_df["severity_idx"].to_numpy()
+    y_warm_val = warm_val_cls_df["label"].to_numpy()
     y_va_bin = va_cls_df["label"].to_numpy()
 
     benchmark_results: dict[str, dict[str, Any]] = {}
@@ -678,9 +823,11 @@ def main() -> None:
     lr_model.fit(X_tr_lr, lr_sub_df["label"].to_numpy(), lr_sub_df["severity_idx"].to_numpy())
     lr_raw = {r: lr_model.predict_proba(X) for r, _, X in eval_splits}
     lr_sev = {r: lr_model.predict_severity_proba(X) for r, _, X in eval_splits}
-    lr_cal_obj = lr_model.fit_calibrator(X_va, y_va_bin, method="platt")
-    lr_cal = {r: lr_model.predict_proba(X) for r, _, X in eval_splits}
-    record_eval("LogisticRegression", lr_raw, lr_cal, lr_sev, lr_cal_obj.to_dict())
+    lr_warm_raw = lr_model.predict_proba(X_warm_val)
+    lr_cold_raw = lr_model.predict_proba(X_va)
+    lr_reg_cal = RegimeCalibrator().fit(lr_warm_raw, y_warm_val, lr_cold_raw, y_va_bin, method="platt")
+    lr_cal = {r: lr_reg_cal.transform(lr_raw[r], regime=r) for r, _, _ in eval_splits}
+    record_eval("LogisticRegression", lr_raw, lr_cal, lr_sev, lr_reg_cal.to_dict())
     del X_tr_lr, lr_model
     gc.collect()
 
@@ -688,13 +835,22 @@ def main() -> None:
     log("Training Model 3/6: RandomForestDDI...")
     rf_sub_df = subsample_df(tr_cls_df, 65_000, seed=SEED)
     X_tr_rf = build_feature_matrix(rf_sub_df, drug_to_feat)
-    rf_model = RandomForestDDI(n_estimators=160, max_depth=24, min_samples_leaf=2, n_jobs=-1, seed=SEED)
+    rf_model = RandomForestDDI(
+        n_estimators=160,
+        max_depth=24,
+        min_samples_leaf=2,
+        major_class_boost=2.0,
+        n_jobs=-1,
+        seed=SEED,
+    )
     rf_model.fit(X_tr_rf, rf_sub_df["label"].to_numpy(), rf_sub_df["severity_idx"].to_numpy())
     rf_raw = {r: rf_model.predict_proba(X) for r, _, X in eval_splits}
     rf_sev = {r: rf_model.predict_severity_proba(X) for r, _, X in eval_splits}
-    rf_cal_obj = rf_model.fit_calibrator(X_va, y_va_bin, method="platt")
-    rf_cal = {r: rf_model.predict_proba(X) for r, _, X in eval_splits}
-    record_eval("RandomForest", rf_raw, rf_cal, rf_sev, rf_cal_obj.to_dict())
+    rf_warm_raw = rf_model.predict_proba(X_warm_val)
+    rf_cold_raw = rf_model.predict_proba(X_va)
+    rf_reg_cal = RegimeCalibrator().fit(rf_warm_raw, y_warm_val, rf_cold_raw, y_va_bin, method="platt")
+    rf_cal = {r: rf_reg_cal.transform(rf_raw[r], regime=r) for r, _, _ in eval_splits}
+    record_eval("RandomForest", rf_raw, rf_cal, rf_sev, rf_reg_cal.to_dict())
     del X_tr_rf, rf_model
     gc.collect()
 
@@ -706,6 +862,7 @@ def main() -> None:
         learning_rate=0.06,
         subsample=0.8,
         colsample_bytree=0.7,
+        major_class_boost=2.0,
         use_gpu=True,
         early_stopping_rounds=30,
         seed=SEED,
@@ -714,14 +871,16 @@ def main() -> None:
     xgb_raw = {r: xgb_model.predict_proba(X) for r, _, X in eval_splits}
     xgb_sev = {r: xgb_model.predict_severity_proba(X) for r, _, X in eval_splits}
     xgb_val_raw = xgb_model.predict_proba(X_va)
-    # Compare Platt vs Temperature on Validation; store Platt on model & log both
+    # Compare Platt vs Temperature vs RegimeCalibrator; persist regime_calibrator on xgb_ddi.joblib
     temp_cal = TemperatureCalibrator().fit(xgb_val_raw, y_va_bin)
     xgb_cal_obj = xgb_model.fit_calibrator(X_va, y_va_bin, method="platt")
-    xgb_cal = {r: xgb_model.predict_proba(X) for r, _, X in eval_splits}
-    xgb_val_cal = xgb_model.predict_proba(X_va)
+    xgb_reg_cal = xgb_model.fit_regime_calibrator(X_warm_val, y_warm_val, X_va, y_va_bin, method="platt")
+    xgb_cal = {r: xgb_reg_cal.transform(xgb_raw[r], regime=r) for r, _, _ in eval_splits}
+    xgb_val_cal = xgb_reg_cal.transform(xgb_val_raw, regime="S1")
     record_eval("XGBoost", xgb_raw, xgb_cal, xgb_sev, {
         "platt": xgb_cal_obj.to_dict(),
         "temperature": temp_cal.to_dict(),
+        "regime_calibrator": xgb_reg_cal.to_dict(),
         "temperature_splits": {
             rname: {
                 "ece": evaluate_regime(df_e["label"].to_numpy(), temp_cal.transform(xgb_raw[rname]), regime_name=rname)["ece"],
@@ -757,13 +916,14 @@ def main() -> None:
     (OUT_DIR / "error_analysis_s1_s2.json").write_text(json.dumps(error_analysis, indent=2), encoding="utf-8")
 
     # Free huge classical matrices before PyG GNN training
-    del X_tr, X_va, X_s0, X_s1, X_s2
+    del X_tr, X_warm_val, X_va, X_s0, X_s1, X_s2
     gc.collect()
     torch.cuda.empty_cache()
 
     # --- Models 5 & 6: Custom PyG Siamese GIN & Siamese GATv2 (CUDA GPU AMP) ---
-    gnn_tr_df = subsample_df(train_df, 130_000, seed=SEED)
+    gnn_tr_df = subsample_df(train_fit_df, 130_000, seed=SEED)
     ds_tr = PairGraphDataset(list(zip(gnn_tr_df["drug_a"], gnn_tr_df["drug_b"])), graph_cache, gnn_tr_df["label"].to_numpy(), gnn_tr_df["severity_idx"].to_numpy())
+    ds_warm_va = PairGraphDataset(list(zip(warm_val_cls_df["drug_a"], warm_val_cls_df["drug_b"])), graph_cache, warm_val_cls_df["label"].to_numpy(), warm_val_cls_df["severity_idx"].to_numpy())
     ds_va = PairGraphDataset(list(zip(va_cls_df["drug_a"], va_cls_df["drug_b"])), graph_cache, va_cls_df["label"].to_numpy(), va_cls_df["severity_idx"].to_numpy())
     eval_loaders = {
         rname: DataLoader(
@@ -774,12 +934,14 @@ def main() -> None:
         )
         for rname, df_e, _ in eval_splits
     }
+    warm_val_loader = DataLoader(ds_warm_va, batch_size=512, shuffle=False, collate_fn=collate_pair_graphs)
     val_loader = DataLoader(ds_va, batch_size=512, shuffle=False, collate_fn=collate_pair_graphs)
 
-    # Class weights for imbalanced Minor/Moderate/Major severities
+    # Class weights for imbalanced Minor/Moderate/Major severities (with 2.0x Major boost)
     pos_sevs = gnn_tr_df.loc[gnn_tr_df["severity_idx"] >= 0, "severity_idx"].to_numpy()
     counts = np.bincount(pos_sevs, minlength=3).astype(np.float64)
     sev_weights = (counts.sum() / np.maximum(counts * 3.0, 1.0)).tolist()
+    sev_weights[2] *= 2.0
 
     gnn_preds_cal: dict[str, dict[str, np.ndarray]] = {}
     gnn_val_cal: dict[str, np.ndarray] = {}
@@ -803,30 +965,39 @@ def main() -> None:
             patience=5,
             severity_class_weights=sev_weights,
             severity_weight=0.5,
-            focal_gamma=1.0,
+            focal_gamma=2.0,
             use_amp=True,
             device=device,
             checkpoint_path=MODELS_DIR / ckpt_name,
             seed=SEED,
         )
         log(f"{label_name} best val AUPRC={hist['best_val_auprc']:.4f} at epoch {hist['best_epoch']}")
+        warm_val_out = predict_loader(gnn, warm_val_loader, device=device, use_amp=True)
         val_out = predict_loader(gnn, val_loader, device=device, use_amp=True)
         platt = PlattCalibrator().fit(val_out["ddi_probs"], y_va_bin)
         temp = TemperatureCalibrator().fit(val_out["ddi_probs"], y_va_bin)
-        gnn_val_cal[label_name] = platt.transform(val_out["ddi_probs"])
+        reg_cal = RegimeCalibrator().fit(
+            warm_val_out["ddi_probs"],
+            y_warm_val,
+            val_out["ddi_probs"],
+            y_va_bin,
+            method="platt",
+        )
+        gnn_val_cal[label_name] = reg_cal.transform(val_out["ddi_probs"], regime="S1")
 
         raw_d, cal_d, sev_d = {}, {}, {}
         temp_splits_info: dict[str, dict[str, float]] = {}
         for rname, df_e, _ in eval_splits:
             out = predict_loader(gnn, eval_loaders[rname], device=device, use_amp=True)
             raw_d[rname] = out["ddi_probs"]
-            cal_d[rname] = platt.transform(out["ddi_probs"])
+            cal_d[rname] = reg_cal.transform(out["ddi_probs"], regime=rname)
             sev_d[rname] = out["severity_probs"]
             m_temp = evaluate_regime(df_e["label"].to_numpy(), temp.transform(out["ddi_probs"]), regime_name=rname)
             temp_splits_info[rname] = {"ece": m_temp["ece"], "brier_score": m_temp["brier_score"]}
         gnn_calibrators_out[label_name] = {
             "platt": platt.to_dict(),
             "temperature": temp.to_dict(),
+            "regime_calibrator": reg_cal.to_dict(),
             "temperature_splits": temp_splits_info,
         }
         gnn_preds_cal[label_name] = cal_d

@@ -19,6 +19,7 @@ from xgboost import XGBClassifier
 from src import SEED
 from src.evaluate import (
     PlattCalibrator,
+    RegimeCalibrator,
     TemperatureCalibrator,
     _make_logistic_regression,
     compute_risk_index,
@@ -97,6 +98,7 @@ class ClassicalDDIModel(ABC):
     def __init__(self, seed: int = SEED) -> None:
         self.seed: int = int(seed)
         self.calibrator: PlattCalibrator | TemperatureCalibrator | None = None
+        self.regime_calibrator: RegimeCalibrator | None = None
         self.binary_model: Any = None
         self.severity_model: Any = None
         self._severity_classes: np.ndarray = np.arange(_NUM_SEVERITY_CLASSES, dtype=np.int64)
@@ -113,10 +115,12 @@ class ClassicalDDIModel(ABC):
     def _predict_raw_proba(self, X: Any) -> np.ndarray:
         """Return uncalibrated binary DDI probabilities of shape ``(N,)`` in ``[0, 1]``."""
 
-    def predict_proba(self, X: Any) -> np.ndarray:
+    def predict_proba(self, X: Any, regime: str | None = None) -> np.ndarray:
         """Return binary DDI probabilities in ``[0, 1]`` (calibrated if calibrator is fitted)."""
         self._require_fitted()
         raw_probs = np.clip(np.asarray(self._predict_raw_proba(X), dtype=np.float64), 0.0, 1.0)
+        if self.regime_calibrator is not None:
+            return self.regime_calibrator.transform(raw_probs, regime=regime or "S1")
         if self.calibrator is not None:
             return self.calibrator.transform(raw_probs)
         return raw_probs
@@ -125,9 +129,13 @@ class ClassicalDDIModel(ABC):
     def predict_severity_proba(self, X: Any) -> np.ndarray:
         """Return 3-class severity probabilities of shape ``(N, 3)`` summing to 1.0."""
 
-    def predict_risk(self, X: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def predict_risk(
+        self,
+        X: Any,
+        regime: str | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return ``(ddi_prob, severity_probs, risk_index)`` for input batch ``X``."""
-        ddi_prob = self.predict_proba(X)
+        ddi_prob = self.predict_proba(X, regime=regime)
         sev_probs = self.predict_severity_proba(X)
         risk_index = compute_risk_index(ddi_prob, sev_probs)
         return ddi_prob, sev_probs, np.asarray(risk_index, dtype=np.float64)
@@ -156,6 +164,34 @@ class ClassicalDDIModel(ABC):
 
         self.calibrator = calibrator
         return calibrator
+
+    def fit_regime_calibrator(
+        self,
+        warm_val_probs_or_X: Any,
+        warm_val_y_bin: np.ndarray,
+        cold_val_probs_or_X: Any,
+        cold_val_y_bin: np.ndarray,
+        method: CalibratorMethod = "platt",
+    ) -> RegimeCalibrator:
+        """Fit a regime-aware (warm S0 vs. cold S1/S2) post-hoc calibrator on validation data."""
+        self._require_fitted()
+
+        def _resolve_raw(probs_or_X: Any) -> np.ndarray:
+            if isinstance(probs_or_X, np.ndarray) and probs_or_X.ndim == 1:
+                return np.asarray(probs_or_X, dtype=np.float64)
+            return self._predict_raw_proba(probs_or_X)
+
+        warm_raw = _resolve_raw(warm_val_probs_or_X)
+        cold_raw = _resolve_raw(cold_val_probs_or_X)
+        reg_cal = RegimeCalibrator().fit(
+            warm_raw,
+            warm_val_y_bin,
+            cold_raw,
+            cold_val_y_bin,
+            method=method,
+        )
+        self.regime_calibrator = reg_cal
+        return reg_cal
 
     def save(self, path: Path) -> None:
         """Persist fitted model and optional calibrator to ``path`` using ``joblib``."""
@@ -236,6 +272,7 @@ class DrugDegreeBaseline(ClassicalDDIModel):
         self._severity_fallback_priors = _class_priors_from_severity(y_sev_train)
         self.severity_model = None
         self.calibrator = None
+        self.regime_calibrator = None
         self.is_fitted_ = True
         return self
 
@@ -306,6 +343,7 @@ class LogisticRegressionDDI(ClassicalDDIModel):
             self.severity_model = None
 
         self.calibrator = None
+        self.regime_calibrator = None
         self.is_fitted_ = True
         return self
 
@@ -331,13 +369,17 @@ class RandomForestDDI(ClassicalDDIModel):
         n_estimators: int = 300,
         max_depth: int | None = None,
         min_samples_leaf: int = 1,
+        major_class_boost: float = 2.0,
         n_jobs: int = -1,
         seed: int = SEED,
     ) -> None:
         super().__init__(seed=seed)
+        if major_class_boost <= 0.0:
+            raise ValueError(f"major_class_boost must be > 0, got {major_class_boost}.")
         self.n_estimators: int = int(n_estimators)
         self.max_depth: int | None = max_depth
         self.min_samples_leaf: int = int(min_samples_leaf)
+        self.major_class_boost: float = float(major_class_boost)
         self.n_jobs: int = int(n_jobs)
 
     def _build_forest(self) -> RandomForestClassifier:
@@ -370,12 +412,16 @@ class RandomForestDDI(ClassicalDDIModel):
         self._severity_fallback_priors = _class_priors_from_severity(y_sev_train)
         self._severity_classes = classes
         if classes.size >= 2:
+            sample_weights = compute_sample_weight("balanced", y_pos)
+            if 2 in classes:
+                sample_weights[y_pos == 2] *= self.major_class_boost
             self.severity_model = self._build_forest()
-            self.severity_model.fit(X_pos, y_pos)
+            self.severity_model.fit(X_pos, y_pos, sample_weight=sample_weights)
         else:
             self.severity_model = None
 
         self.calibrator = None
+        self.regime_calibrator = None
         self.is_fitted_ = True
         return self
 
@@ -405,10 +451,13 @@ class XGBoostDDI(ClassicalDDIModel):
         colsample_bytree: float = 0.8,
         use_gpu: bool = False,
         early_stopping_rounds: int | None = None,
+        major_class_boost: float = 2.0,
         n_jobs: int = -1,
         seed: int = SEED,
     ) -> None:
         super().__init__(seed=seed)
+        if major_class_boost <= 0.0:
+            raise ValueError(f"major_class_boost must be > 0, got {major_class_boost}.")
         self.n_estimators: int = int(n_estimators)
         self.max_depth: int = int(max_depth)
         self.learning_rate: float = float(learning_rate)
@@ -416,6 +465,7 @@ class XGBoostDDI(ClassicalDDIModel):
         self.colsample_bytree: float = float(colsample_bytree)
         self.use_gpu: bool = bool(use_gpu)
         self.early_stopping_rounds: int | None = early_stopping_rounds
+        self.major_class_boost: float = float(major_class_boost)
         self.n_jobs: int = int(n_jobs)
         self.binary_model: XGBClassifier | None = None
         self.severity_model: XGBClassifier | None = None
@@ -476,6 +526,8 @@ class XGBoostDDI(ClassicalDDIModel):
             class_to_local = {int(c): idx for idx, c in enumerate(classes.tolist())}
             y_local = np.array([class_to_local[int(v)] for v in y_pos], dtype=np.int64)
             sample_weights = compute_sample_weight("balanced", y_local)
+            if 2 in class_to_local:
+                sample_weights[y_local == class_to_local[2]] *= self.major_class_boost
 
             self.severity_model = XGBClassifier(
                 n_estimators=self.n_estimators,
@@ -496,6 +548,7 @@ class XGBoostDDI(ClassicalDDIModel):
             self.severity_model = None
 
         self.calibrator = None
+        self.regime_calibrator = None
         self.is_fitted_ = True
         return self
 

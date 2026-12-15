@@ -57,6 +57,76 @@ _INN_USAN_ALIASES: dict[str, tuple[str, ...]] = {
     "lidocaine": ("lignocaine",),
 }
 
+BRAND_TO_GENERIC_ALIASES: dict[str, str] = {
+    "advil": "ibuprofen",
+    "motrin": "ibuprofen",
+    "aleve": "naproxen",
+    "tylenol": "acetaminophen",
+    "panadol": "acetaminophen",
+    "coumadin": "warfarin",
+    "jantoven": "warfarin",
+    "viagra": "sildenafil",
+    "revatio": "sildenafil",
+    "nitrostat": "nitroglycerin",
+    "lipitor": "atorvastatin",
+    "zocor": "simvastatin",
+    "crestor": "rosuvastatin",
+    "pravachol": "pravastatin",
+    "plavix": "clopidogrel",
+    "prilosec": "omeprazole",
+    "protonix": "pantoprazole",
+    "nexium": "esomeprazole",
+    "celebrex": "celecoxib",
+    "mobic": "meloxicam",
+    "voltaren": "diclofenac",
+    "glucophage": "metformin",
+    "norvasc": "amlodipine",
+    "lopressor": "metoprolol",
+    "toprol": "metoprolol",
+    "zestril": "lisinopril",
+    "prinivil": "lisinopril",
+    "lasix": "furosemide",
+    "zoloft": "sertraline",
+    "prozac": "fluoxetine",
+    "lexapro": "escitalopram",
+    "celexa": "citalopram",
+    "xanax": "alprazolam",
+    "ativan": "lorazepam",
+    "valium": "diazepam",
+    "eliquis": "apixaban",
+    "xarelto": "rivaroxaban",
+    "cordarone": "amiodarone",
+    "pacerone": "amiodarone",
+    "vistaril": "hydroxyzine",
+    "atarax": "hydroxyzine",
+    "apresoline": "hydralazine",
+    "bayer": "aspirin",
+    "ecotrin": "aspirin",
+    "ultram": "tramadol",
+    "cipro": "ciprofloxacin",
+    "zithromax": "azithromycin",
+    "flagyl": "metronidazole",
+    "synthroid": "levothyroxine",
+    "cozaar": "losartan",
+}
+
+
+def _build_generic_to_brands() -> dict[str, tuple[str, ...]]:
+    grouped: dict[str, list[str]] = {}
+    for brand, generic in BRAND_TO_GENERIC_ALIASES.items():
+        grouped.setdefault(generic, []).append(brand.title())
+    return {generic: tuple(sorted(brands)) for generic, brands in sorted(grouped.items())}
+
+
+GENERIC_TO_BRANDS: dict[str, tuple[str, ...]] = _build_generic_to_brands()
+
+
+def resolve_brand_alias(name: str) -> str:
+    """Resolve a clinical brand name to its canonical lowercase generic name if known."""
+    cleaned = name.strip()
+    return BRAND_TO_GENERIC_ALIASES.get(cleaned.lower(), cleaned)
+
+
 # Verified canonical RDKit SMILES and WHO ATC Level-5 codes for core clinical demo presets.
 BUILTIN_CLINICAL_DRUGS: dict[str, dict[str, Any]] = {
     "Warfarin": {
@@ -154,6 +224,10 @@ BUILTIN_CLINICAL_DRUGS: dict[str, dict[str, Any]] = {
     "Metoprolol": {
         "smiles": "COCCc1ccc(OCC(O)CNC(C)C)cc1",
         "atc_codes": ["C07AB02"],
+    },
+    "Furosemide": {
+        "smiles": "NS(=O)(=O)c1cc(C(=O)O)c(NCc2ccco2)cc1Cl",
+        "atc_codes": ["C03CA01"],
     },
 }
 

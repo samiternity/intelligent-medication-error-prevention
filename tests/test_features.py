@@ -8,17 +8,28 @@ import torch
 from rdkit import Chem
 
 from src.features import (
+    ATC_LEVEL1_LETTERS,
+    ATC_PAIR_FEATURE_DIM,
     ATOM_FEATURE_DIM,
     BOND_FEATURE_DIM,
+    CHEMBERTA_PAIR_FEATURE_DIM,
+    CHEMBERTA_PCA_DIM,
     DESCRIPTOR_NAMES,
+    ENRICHED_PAIR_FEATURE_DIM,
     MORGAN_NBITS,
     MORGAN_RADIUS,
+    PAIR_FEATURE_DIM,
     DrugFeatures,
+    combine_atc_pair_features,
+    combine_embedding_pair_features,
+    combine_enriched_pair_features,
     combine_pair_features,
     compute_drug_features,
+    encode_atc_level1,
     feature_index_to_morgan_bit,
     featurize_pair,
     featurize_pairs_batch,
+    nearest_train_tanimoto,
     sanitize_smiles,
     smiles_to_pyg_data,
     tanimoto_similarity,
@@ -236,3 +247,122 @@ class TestSmilesToPygData:
     def test_invalid_smiles_raises_value_error(self) -> None:
         with pytest.raises(ValueError, match="Invalid SMILES"):
             smiles_to_pyg_data("invalid_smiles_string")
+
+
+class TestEnrichedFeaturesAndNearestTanimoto:
+    def test_v2_constants_and_drug_features_defaults(self) -> None:
+        assert len(ATC_LEVEL1_LETTERS) == 14
+        assert ATC_PAIR_FEATURE_DIM == 47
+        assert CHEMBERTA_PCA_DIM == 64
+        assert CHEMBERTA_PAIR_FEATURE_DIM == 193
+        assert PAIR_FEATURE_DIM == 6155
+        assert ENRICHED_PAIR_FEATURE_DIM == 6395
+
+        feat = compute_drug_features(ASPIRIN)
+        assert feat.atc_codes == ()
+        assert feat.chemberta_emb is None
+
+    def test_encode_atc_level1(self) -> None:
+        empty = encode_atc_level1([])
+        assert empty.shape == (14,)
+        assert empty.dtype == np.float32
+        assert np.all(empty == 0.0)
+
+        vec = encode_atc_level1([" b01aa03 ", "N02BA01", "B01AC06", "Z99XX00", ""])
+        assert vec.shape == (14,)
+        assert vec.dtype == np.float32
+        assert vec.sum() == pytest.approx(2.0)
+        assert vec[ATC_LEVEL1_LETTERS.index("B")] == 1.0
+        assert vec[ATC_LEVEL1_LETTERS.index("N")] == 1.0
+
+    def test_combine_atc_pair_features_symmetry_and_values(self) -> None:
+        codes_a = ("B01AA03", "N02BA01")
+        codes_b = ("B01AC06",)
+
+        vec_ab = combine_atc_pair_features(codes_a, codes_b)
+        vec_ba = combine_atc_pair_features(codes_b, codes_a)
+
+        assert vec_ab.shape == (ATC_PAIR_FEATURE_DIM,)
+        assert vec_ab.dtype == np.float32
+        assert np.array_equal(vec_ab, vec_ba)
+
+        # L1: {B, N} vs {B} -> 1/2
+        # L2: {B01, N02} vs {B01} -> 1/2
+        # L3: {B01A, N02B} vs {B01A} -> 1/2
+        # L4: {B01AA, N02BA} vs {B01AC} -> 0/3
+        # both_have_atc: 1.0
+        assert vec_ab[-5] == pytest.approx(0.5)
+        assert vec_ab[-4] == pytest.approx(0.5)
+        assert vec_ab[-3] == pytest.approx(0.5)
+        assert vec_ab[-2] == pytest.approx(0.0)
+        assert vec_ab[-1] == pytest.approx(1.0)
+
+        missing = combine_atc_pair_features(codes_a, ())
+        assert missing[-1] == pytest.approx(0.0)
+        assert np.array_equal(missing, combine_atc_pair_features((), codes_a))
+
+    def test_combine_embedding_pair_features_symmetry_none_and_cosine(self) -> None:
+        zeros = combine_embedding_pair_features(None, np.ones(CHEMBERTA_PCA_DIM, dtype=np.float32))
+        assert zeros.shape == (CHEMBERTA_PAIR_FEATURE_DIM,)
+        assert zeros.dtype == np.float32
+        assert np.all(zeros == 0.0)
+
+        rng = np.random.default_rng(42)
+        emb_a = rng.normal(size=(CHEMBERTA_PCA_DIM,)).astype(np.float32)
+        emb_b = rng.normal(size=(CHEMBERTA_PCA_DIM,)).astype(np.float32)
+        vec_ab = combine_embedding_pair_features(emb_a, emb_b)
+        vec_ba = combine_embedding_pair_features(emb_b, emb_a)
+        assert vec_ab.shape == (CHEMBERTA_PAIR_FEATURE_DIM,)
+        assert vec_ab.dtype == np.float32
+        assert np.array_equal(vec_ab, vec_ba)
+
+        same = combine_embedding_pair_features(emb_a, emb_a)
+        assert same[-1] == pytest.approx(1.0, abs=1e-6)
+
+        with pytest.raises(ValueError, match="Expected embeddings"):
+            combine_embedding_pair_features(np.ones(4, dtype=np.float32), emb_b)
+
+    def test_combine_enriched_pair_features_order_invariance_and_layout(self) -> None:
+        rng = np.random.default_rng(42)
+        feat_a = compute_drug_features(WARFARIN)
+        feat_b = compute_drug_features(ASPIRIN)
+        feat_a.atc_codes = ("B01AA03",)
+        feat_b.atc_codes = ("B01AC06", "N02BA01")
+        feat_a.chemberta_emb = rng.normal(size=(CHEMBERTA_PCA_DIM,)).astype(np.float32)
+        feat_b.chemberta_emb = rng.normal(size=(CHEMBERTA_PCA_DIM,)).astype(np.float32)
+
+        vec_ab = combine_enriched_pair_features(feat_a, feat_b)
+        vec_ba = combine_enriched_pair_features(feat_b, feat_a)
+
+        assert vec_ab.shape == (ENRICHED_PAIR_FEATURE_DIM,)
+        assert vec_ab.dtype == np.float32
+        assert np.array_equal(vec_ab, vec_ba)
+
+        base = combine_pair_features(feat_a, feat_b)
+        assert np.array_equal(vec_ab[:PAIR_FEATURE_DIM], base)
+        assert np.array_equal(vec_ab[: 3 * MORGAN_NBITS], base[: 3 * MORGAN_NBITS])
+
+    def test_nearest_train_tanimoto(self) -> None:
+        query = compute_drug_features(IBUPROFEN).fingerprint
+        empty_fps = np.empty((0, MORGAN_NBITS), dtype=np.float32)
+        assert nearest_train_tanimoto(query, empty_fps) == (0.0, -1)
+
+        train_fps = np.stack(
+            [
+                compute_drug_features(WARFARIN).fingerprint,
+                compute_drug_features(NAPROXEN).fingerprint,
+                compute_drug_features(SILDENAFIL).fingerprint,
+            ],
+            axis=0,
+        )
+        max_sim, best_idx = nearest_train_tanimoto(query, train_fps)
+        expected_sims = [tanimoto_similarity(query, row) for row in train_fps]
+        assert best_idx == int(np.argmax(expected_sims))
+        assert max_sim == pytest.approx(max(expected_sims), abs=1e-9)
+
+        exact_sim, exact_idx = nearest_train_tanimoto(train_fps[2], train_fps)
+        assert exact_idx == 2
+        assert exact_sim == pytest.approx(1.0, abs=1e-9)
+
+        with pytest.raises(ValueError, match="Fingerprint width mismatch"):
+            nearest_train_tanimoto(np.ones(8, dtype=np.float32), train_fps)
