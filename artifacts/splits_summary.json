@@ -1,0 +1,15 @@
+{
+  "n_train_drugs": 886,
+  "n_val_drugs": 190,
+  "n_test_drugs": 191,
+  "train_pos": 33959,
+  "val_pos": 18843,
+  "s0_pos": 5993,
+  "s1_pos": 15133,
+  "s2_pos": 1470,
+  "train_total_u1": 67918,
+  "val_total_u1": 37686,
+  "s0_total_u1": 11986,
+  "s1_total_u1": 30266,
+  "s2_total_u1": 2940
+}

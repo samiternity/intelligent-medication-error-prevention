@@ -227,7 +227,10 @@ def check_atc_duplicates(
                 _extract_atc_prefixes(codes_a, 5) & _extract_atc_prefixes(codes_b, 5)
             )
             if shared_l4:
-                code = next((c for c in shared_l4 if c in descriptions), shared_l4[0])
+                code = next(
+                    (c for c in shared_l4 if c in DEFAULT_ATC_CLASS_DESCRIPTIONS),
+                    next((c for c in shared_l4 if c in descriptions), shared_l4[0]),
+                )
                 desc = descriptions.get(code, f"ATC Level-4 chemical subgroup ({code})")
                 alerts.append(
                     ATCDuplicateAlert(
@@ -245,7 +248,10 @@ def check_atc_duplicates(
                 _extract_atc_prefixes(codes_a, 4) & _extract_atc_prefixes(codes_b, 4)
             )
             if shared_l3:
-                code = next((c for c in shared_l3 if c in descriptions), shared_l3[0])
+                code = next(
+                    (c for c in shared_l3 if c in DEFAULT_ATC_CLASS_DESCRIPTIONS),
+                    next((c for c in shared_l3 if c in descriptions), shared_l3[0]),
+                )
                 desc = descriptions.get(code, f"ATC Level-3 pharmacological subgroup ({code})")
                 alerts.append(
                     ATCDuplicateAlert(
@@ -267,6 +273,38 @@ def check_atc_duplicates(
         )
     )
     return alerts
+
+
+# Deterministic clinical pharmacological class contraindications (ATC Level-4 pairs).
+ATC_CLASS_CONTRAINDICATIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("C01DA", "G04BE"): (
+        "Major",
+        "Absolute contraindication: organic nitrates (C01DA) + PDE5 inhibitors (G04BE) cause severe hypotension via synergistic cGMP accumulation.",
+    ),
+    ("B01AA", "N02BA"): (
+        "Major",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + salicylates (N02BA) have additive anticoagulant and antiplatelet effects.",
+    ),
+    ("B01AA", "B01AC"): (
+        "Major",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + platelet aggregation inhibitors (B01AC).",
+    ),
+}
+
+
+def check_atc_class_contraindication(
+    atc_codes_a: list[str] | tuple[str, ...],
+    atc_codes_b: list[str] | tuple[str, ...],
+) -> tuple[str, str] | None:
+    """Return `(severity, clinical_note)` if two drugs trigger a deterministic ATC class contraindication."""
+    l4_a = _extract_atc_prefixes(atc_codes_a, 5)
+    l4_b = _extract_atc_prefixes(atc_codes_b, 5)
+    for ca in sorted(l4_a):
+        for cb in sorted(l4_b):
+            pair = (ca, cb) if ca <= cb else (cb, ca)
+            if pair in ATC_CLASS_CONTRAINDICATIONS:
+                return ATC_CLASS_CONTRAINDICATIONS[pair]
+    return None
 
 
 def compute_lasa_similarity(name_a: str, name_b: str) -> tuple[bool, float, float]:

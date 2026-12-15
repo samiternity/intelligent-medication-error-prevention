@@ -152,35 +152,36 @@ All four qualitative clinical test cases are pre-loaded in `app/streamlit_app.py
 
 ## 6. Benchmark Summary (S0 / S1 / S2)
 
-> **Status:** Awaiting final Kaggle Tesla T4 GPU artifact download (`artifacts/benchmark_table.csv`, `artifacts/ablation_neg_sampling.json`, `artifacts/pytdc_secondary_benchmark.json`). Populate the exact metrics below immediately after running `kaggle kernels output samiternity/imep-gpu-training-pipeline -p artifacts`.
+> **Verified Kaggle GPU Run (`samiternity/imep-gpu-training-pipeline`, v2):** Executed on **NVIDIA Tesla T4 x2** (`CUDA count=2`, `PyTorch 2.11.0+cu130`, `SEED = 42`, runtime `1094.3s`). All trained checkpoints, split Parquets, calibration audits, and error-analysis tables are committed under `artifacts/` (`5.66 MB` total).
 
-### Primary DDInter Benchmark (Uniform 1:1 PU Negatives, Disjoint Drug Partition `SEED = 42`)
+### Primary DDInter Benchmark (Uniform 1:1 PU Negatives, 78,703 pairs / 1,267 SMILES-valid drugs)
 
 | Model | S0 AUPRC | S1 AUPRC | S2 AUPRC | S0 AUROC | S2 AUROC | S2 Recall@5%FPR | S2 Macro-F1 | S2 Major-Recall | S0 ECE (Cal) | S2 ECE (Cal) | S2 Brier (Cal) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **DrugDegreeBaseline** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **LogisticRegression (L2)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **RandomForest** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **XGBoost (GPU)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **SiameseGIN (PyG GPU)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **SiameseGATv2 (PyG GPU)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **HybridEnsemble (XGB + GATv2)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **DrugDegreeBaseline** | 0.8429 | 0.7291 | 0.5000 | 0.8592 | 0.5000 | 0.0000 | 0.2896 | 0.0000 | 0.4962 | 0.2436 | 0.3093 |
+| **LogisticRegression (L2)** | 0.8081 | 0.6580 | 0.5385 | 0.8485 | 0.5451 | 0.0571 | 0.3843 | 0.3610 | 0.1814 | 0.0718 | 0.2599 |
+| **RandomForest** | 0.8762 | 0.7890 | **0.6869** | 0.8823 | **0.7014** | **0.1891** | 0.4936 | 0.1986 | **0.0404** | 0.0992 | **0.2293** |
+| **XGBoost (GPU)** | 0.8849 | 0.7850 | 0.6530 | 0.8941 | 0.6625 | 0.1599 | 0.4956 | 0.2816 | 0.0553 | 0.1183 | 0.2470 |
+| **SiameseGIN (PyG GPU)** | **0.9232** | 0.7670 | 0.6158 | **0.9296** | 0.6340 | 0.1129 | 0.4536 | **0.3646** | 0.0963 | 0.1373 | 0.2593 |
+| **SiameseGATv2 (PyG GPU)** | 0.8496 | 0.7437 | 0.6242 | 0.8652 | 0.6366 | 0.1286 | 0.4219 | 0.2491 | 0.0580 | 0.1088 | 0.2535 |
+| **HybridEnsemble (0.65 XGB + 0.35 GATv2)** | 0.8885 | **0.7906** | 0.6626 | 0.8986 | 0.6724 | 0.1612 | **0.5167** | 0.2563 | 0.0786 | 0.1038 | 0.2395 |
 
-### PU Negative-Sampling Ablation Summary (`artifacts/ablation_neg_sampling.json`)
+### PU Negative-Sampling Ablation (`artifacts/ablation_neg_sampling.json`)
 
 | Sampling Regime | DrugDegreeBaseline (S0 / S1 / S2 AUPRC) | XGBoost (S0 / S1 / S2 AUPRC) |
 | :--- | :---: | :---: |
-| **Uniform 1:1** | *TBD* | *TBD* |
-| **Uniform 1:3** | *TBD* | *TBD* |
-| **Degree-Matched 1:1** | *TBD* | *TBD* |
+| **Uniform 1:1** | 0.8496 / 0.7262 / 0.5000 | 0.8784 / 0.7744 / 0.6399 |
+| **Uniform 1:3** | 0.6717 / 0.4831 / 0.2500 | 0.7347 / 0.5594 / 0.3859 |
+| **Degree-Matched 1:1** | 0.5819 / 0.5706 / 0.5000 | **0.7844** / **0.6994** / **0.6333** |
+| **Degree-Matched 1:3** | 0.3278 / 0.3520 / 0.2500 | **0.5567** / **0.4868** / **0.3749** |
 
-### Option A: Secondary PyTDC DrugBank DDI Benchmark (`artifacts/pytdc_secondary_benchmark.json`)
+### Option A: Secondary PyTDC DrugBank DDI Benchmark (191,392 pairs / 1,705 drugs)
 
 | Model | S0 AUPRC | S1 AUPRC | S2 AUPRC | S0 AUROC | S1 AUROC | S2 AUROC |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **DrugDegreeBaseline** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **XGBoost (GPU)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| **SiameseGIN (PyG GPU)** | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| **DrugDegreeBaseline** | 0.8800 | 0.7443 | 0.5000 | 0.8905 | 0.7780 | 0.5000 |
+| **XGBoost (GPU)** | 0.8879 | 0.7914 | **0.6993** | 0.8978 | 0.8042 | **0.7023** |
+| **SiameseGIN (PyG GPU)** | **0.9231** | **0.8099** | 0.6948 | **0.9278** | **0.8115** | 0.6883 |
 
 ---
 

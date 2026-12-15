@@ -36,6 +36,7 @@ from src.guardrails import (
     DEFAULT_ATC_CLASS_DESCRIPTIONS,
     GuardrailReport,
     analyze_regimen_guardrails,
+    check_atc_class_contraindication,
 )
 from src.models_classical import XGBoostDDI
 from src.models_gnn import HybridEnsembleScorer, SiameseMolecularGNN, load_gnn_checkpoint
@@ -731,6 +732,13 @@ class IMEPInferenceEngine:
                 risk_val = float(compute_risk_index(prob_val, np.asarray(sev_tuple, dtype=np.float64)))
                 regime = _determine_regime_badge(ba.split, bb.split)
                 known_sev = self._lookup_known_ddinter_severity(ba.drug_name, bb.drug_name)
+                contra = check_atc_class_contraindication(ba.atc_codes, bb.atc_codes)
+                if contra is not None and known_sev is None:
+                    known_sev = contra[0]
+                if contra is not None and contra[0] == "Major" and sev_label != "Major":
+                    # Hybrid guardrail escalation: preserve raw ML ddi_prob, elevate severity warning
+                    sev_label = "Major"
+                    risk_val = max(risk_val, float(compute_risk_index(max(prob_val, 0.75), np.asarray([0.05, 0.15, 0.80]))))
                 analysis = PairAnalysis(
                     drug_a=ba.drug_name,
                     drug_b=bb.drug_name,
