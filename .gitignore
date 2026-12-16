@@ -1,5 +1,11 @@
-# Agent instructions (user requested gitignored)
+# Agent instructions and tool configs
 AGENTS.md
+.agents/
+.claude/
+docs/agents/
+
+# Local reference documents
+Report_Example.pdf
 
 # Python / uv
 .venv/
