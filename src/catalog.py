@@ -55,6 +55,8 @@ _INN_USAN_ALIASES: dict[str, tuple[str, ...]] = {
     "furosemide": ("frusemide",),
     "meperidine": ("pethidine",),
     "lidocaine": ("lignocaine",),
+    "rifampin": ("rifampicin",),
+    "rifampicin": ("rifampin",),
 }
 
 BRAND_TO_GENERIC_ALIASES: dict[str, str] = {
@@ -108,6 +110,8 @@ BRAND_TO_GENERIC_ALIASES: dict[str, str] = {
     "flagyl": "metronidazole",
     "synthroid": "levothyroxine",
     "cozaar": "losartan",
+    "biaxin": "clarithromycin",
+    "rifadin": "rifampicin",
 }
 
 
@@ -125,6 +129,143 @@ def resolve_brand_alias(name: str) -> str:
     """Resolve a clinical brand name to its canonical lowercase generic name if known."""
     cleaned = name.strip()
     return BRAND_TO_GENERIC_ALIASES.get(cleaned.lower(), cleaned)
+
+
+# Canonical ionic SMILES overrides for inorganic salts/electrolytes that were previously
+# stripped of their active metal cation by organic largest-fragment salt-stripping.
+INORGANIC_SALT_SMILES_OVERRIDES: dict[str, str] = {
+    "calcium carbonate": "O=C([O-])[O-].[Ca+2]",
+    "calcium chloride": "[Ca+2].[Cl-].[Cl-]",
+    "calcium citrate": "O=C([O-])CC(O)(CC(=O)[O-])C(=O)[O-].[Ca+2]",
+    "magnesium hydroxide": "[Mg+2].[OH-].[OH-]",
+    "magnesium oxide": "O=[Mg]",
+    "magnesium sulfate": "O=S(=O)([O-])[O-].[Mg+2]",
+    "ferrous sulfate": "O=S(=O)([O-])[O-].[Fe+2]",
+    "aluminum hydroxide": "[Al+3].[OH-].[OH-].[OH-]",
+    "zinc sulfate": "O=S(=O)([O-])[O-].[Zn+2]",
+    "lithium carbonate": "O=C([O-])[O-].[Li+].[Li+]",
+    "potassium chloride": "[Cl-].[K+]",
+}
+
+ROUTE_ORAL: str = "oral"
+ROUTE_PARENTERAL: str = "parenteral"
+ROUTE_TOPICAL: str = "topical"
+ROUTE_INHALED: str = "inhaled"
+
+PARENTERAL_ONLY_DRUGS: frozenset[str] = frozenset(
+    {
+        "abciximab",
+        "adenosine",
+        "alteplase",
+        "amikacin",
+        "amphotericin b",
+        "anidulafungin",
+        "argatroban",
+        "bivalirudin",
+        "cangrelor",
+        "caspofungin",
+        "cefazolin",
+        "cefepime",
+        "ceftriaxone",
+        "clevidipine",
+        "dalteparin",
+        "daptomycin",
+        "dobutamine",
+        "dopamine",
+        "enoxaparin",
+        "eptifibatide",
+        "ertapenem",
+        "esmolol",
+        "etomidate",
+        "filgrastim",
+        "fondaparinux",
+        "gentamicin",
+        "heparin",
+        "ibutilide",
+        "imipenem",
+        "insulin",
+        "meropenem",
+        "methylene blue",
+        "micafungin",
+        "milrinone",
+        "nitroprusside",
+        "norepinephrine",
+        "pegfilgrastim",
+        "piperacillin",
+        "propofol",
+        "remifentanil",
+        "rocuronium",
+        "succinylcholine",
+        "tenecteplase",
+        "tirofiban",
+        "tobramycin",
+        "vancomycin",
+        "vecuronium",
+    }
+)
+
+INHALED_ONLY_DRUGS: frozenset[str] = frozenset(
+    {
+        "albuterol",
+        "budesonide",
+        "fluticasone",
+        "ipratropium",
+        "salbutamol",
+        "salmeterol",
+        "tiotropium",
+    }
+)
+
+TOPICAL_ONLY_DRUGS: frozenset[str] = frozenset(
+    {
+        "clotrimazole",
+        "mupirocin",
+    }
+)
+
+
+def get_drug_route(drug_name: str, atc_codes: list[str] | tuple[str, ...] = ()) -> str:
+    """Return primary clinical route of administration ('oral', 'parenteral', 'topical', 'inhaled')."""
+    key = drug_name.strip().lower()
+    if key in PARENTERAL_ONLY_DRUGS:
+        return ROUTE_PARENTERAL
+    if key in INHALED_ONLY_DRUGS:
+        return ROUTE_INHALED
+    if key in TOPICAL_ONLY_DRUGS:
+        return ROUTE_TOPICAL
+
+    upper_codes = [c.strip().upper() for c in atc_codes if c and c.strip()]
+    if upper_codes:
+        if all(c.startswith(("B01AB",)) for c in upper_codes):
+            return ROUTE_PARENTERAL
+        if all(c.startswith(("D0", "S01", "S02")) for c in upper_codes):
+            return ROUTE_TOPICAL
+        if all(c.startswith(("R03A", "R03B")) for c in upper_codes):
+            return ROUTE_INHALED
+    return ROUTE_ORAL
+
+
+def get_therapeutic_disruption_rank(atc_codes: list[str] | tuple[str, ...] = ()) -> int:
+    """Return clinical disruption tier for swapping a drug (1=lowest disruption, 3=highest).
+
+    Lower rank is strongly preferred when choosing which drug in an interacting pair to swap:
+      - 1: PPIs (A02BC), H2 blockers (A02BA), antacids (A02A), statins (C10AA),
+           NSAIDs/analgesics (M01A, N02B), antihistamines (R06A).
+      - 2: General chronic/acute therapies (antibiotics, antihypertensives, antidiabetics, SSRIs).
+      - 3: High-risk / narrow-therapeutic-index agents (antiplatelets B01AC, anticoagulants
+           B01AA/B01AF/B01AE, antiarrhythmics C01B, antiepileptics N03A, immunosuppressants
+           L04A, thyroid hormones H03AA, antineoplastics L01).
+    """
+    upper_codes = [c.strip().upper() for c in atc_codes if c and c.strip()]
+    if not upper_codes:
+        return 2
+    high_disruption = ("B01AA", "B01AC", "B01AE", "B01AF", "C01B", "N03A", "L04A", "H03AA", "L01")
+    low_disruption = ("A02BC", "A02BA", "A02A", "C10AA", "M01A", "N02B", "R06A")
+    if any(c.startswith(high_disruption) for c in upper_codes):
+        return 3
+    if any(c.startswith(low_disruption) for c in upper_codes):
+        return 1
+    return 2
 
 
 # Verified canonical RDKit SMILES and WHO ATC Level-5 codes for core clinical demo presets.

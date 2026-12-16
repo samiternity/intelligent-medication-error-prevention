@@ -15,7 +15,12 @@ import torch
 from torch_geometric.data import Batch, Data
 
 from src import SEVERITY_LABELS
-from src.catalog import BUILTIN_CLINICAL_DRUGS, normalize_drug_name, resolve_brand_alias
+from src.catalog import (
+    BUILTIN_CLINICAL_DRUGS,
+    INORGANIC_SALT_SMILES_OVERRIDES,
+    normalize_drug_name,
+    resolve_brand_alias,
+)
 from src.evaluate import (
     PlattCalibrator,
     RegimeCalibrator,
@@ -45,7 +50,7 @@ from src.guardrails import (
     DEFAULT_ATC_CLASS_DESCRIPTIONS,
     GuardrailReport,
     analyze_regimen_guardrails,
-    check_atc_class_contraindication,
+    check_pair_clinical_contraindication,
 )
 from src.models_classical import XGBoostDDI
 from src.models_gnn import HybridEnsembleScorer, SiameseMolecularGNN, load_gnn_checkpoint
@@ -184,6 +189,8 @@ class PairAnalysis:
     known_ddinter_severity: str | None
     min_train_tanimoto: float = 1.0
     confidence_tier: str = "Warm (S0)"
+    clinical_mechanism: str | None = None
+    ood_low_confidence: bool = False
 
 
 @dataclass(frozen=True)
@@ -403,6 +410,9 @@ class IMEPInferenceEngine:
                         split_val = "train" if deg_fallback > 0 else "unseen"
                     train_deg = int(row.get("train_degree", row.get("degree", 0)) or 0)
                     atc_codes = _parse_pipe_codes(row.get("atc_codes", ""))
+                    override_smi = INORGANIC_SALT_SMILES_OVERRIDES.get(name.strip().lower())
+                    if override_smi is not None:
+                        canonical = sanitize_smiles(override_smi) or override_smi
                     self._add_catalog_entry(
                         DrugRegimeBadge(
                             drug_name=name,
@@ -476,10 +486,17 @@ class IMEPInferenceEngine:
         if chemberta_path.exists():
             try:
                 with np.load(chemberta_path, allow_pickle=False) as npz:
-                    for key in npz.files:
-                        arr = np.asarray(npz[key], dtype=np.float32).reshape(-1)
-                        if arr.size == CHEMBERTA_PCA_DIM:
-                            self._chemberta_embeddings[str(key).strip().lower()] = arr
+                    if "drug_names" in npz.files and "embeddings" in npz.files:
+                        names_arr = npz["drug_names"]
+                        embs_arr = np.asarray(npz["embeddings"], dtype=np.float32)
+                        if embs_arr.ndim == 2 and embs_arr.shape[1] == CHEMBERTA_PCA_DIM:
+                            for dname, emb in zip(names_arr, embs_arr, strict=False):
+                                self._chemberta_embeddings[str(dname).strip().lower()] = emb
+                    else:
+                        for key in npz.files:
+                            arr = np.asarray(npz[key], dtype=np.float32).reshape(-1)
+                            if arr.size == CHEMBERTA_PCA_DIM:
+                                self._chemberta_embeddings[str(key).strip().lower()] = arr
             except Exception as exc:
                 logger.warning("Could not load %s: %s", chemberta_path, exc)
 
@@ -933,18 +950,65 @@ class IMEPInferenceEngine:
                 risk_val = float(compute_risk_index(prob_val, np.asarray(sev_tuple, dtype=np.float64)))
                 regime = _determine_regime_badge(ba.split, bb.split)
                 known_sev = self._lookup_known_ddinter_severity(ba.drug_name, bb.drug_name)
-                contra = check_atc_class_contraindication(ba.atc_codes, bb.atc_codes)
+                contra = check_pair_clinical_contraindication(
+                    ba.drug_name,
+                    ba.atc_codes,
+                    bb.drug_name,
+                    bb.atc_codes,
+                    smiles_a=ba.canonical_smiles,
+                    smiles_b=bb.canonical_smiles,
+                )
+                clinical_mechanism = contra[1] if contra is not None else None
                 if contra is not None and known_sev is None:
                     known_sev = contra[0]
-                if contra is not None and contra[0] == "Major" and sev_label != "Major":
-                    # Hybrid guardrail escalation: preserve raw ML ddi_prob, elevate severity warning
-                    sev_label = "Major"
-                    risk_val = max(risk_val, float(compute_risk_index(max(prob_val, 0.75), np.asarray([0.05, 0.15, 0.80]))))
+
                 min_tan = min(
                     self._get_nearest_train_tanimoto(ba),
                     self._get_nearest_train_tanimoto(bb),
                 )
-                conf_tier = _compute_confidence_tier(regime, known_sev)
+                ood_low_conf = False
+
+                # Reconcile known clinical/rule severity with numeric risk score monotonically
+                effective_clinical_sev = (
+                    "Major"
+                    if (known_sev == "Major" or (contra is not None and contra[0] == "Major"))
+                    else known_sev
+                )
+                if effective_clinical_sev == "Major":
+                    sev_label = "Major"
+                    risk_val = max(risk_val, 0.60)
+                elif effective_clinical_sev == "Moderate":
+                    if sev_label != "Major":
+                        sev_label = "Moderate"
+                    risk_val = float(np.clip(max(risk_val, 0.35), 0.35, 0.58))
+                elif effective_clinical_sev == "Minor":
+                    if sev_label == "None":
+                        sev_label = "Minor"
+                else:
+                    # Pure ML prediction (no DDInter or clinical rule hit):
+                    # 1. Explicit Low/None tier for true negatives
+                    if risk_val < 0.10 or prob_val < 0.15:
+                        sev_label = "None"
+                    # 2. OOD uncertainty dampening for Half-Cold (S1) / Cold (S2) with low similarity
+                    elif regime in (REGIME_S1, REGIME_S2) and min_tan < 0.50:
+                        ood_low_conf = True
+                        reliability = float(np.clip(min_tan / 0.50, 0.0, 1.0))
+                        dampen = 0.50 * (reliability**2)
+                        prob_val = float(0.10 + (prob_val - 0.10) * dampen)
+                        risk_val = float(
+                            compute_risk_index(prob_val, np.asarray(sev_tuple, dtype=np.float64))
+                        )
+                        sev_label = "Low"
+
+                if ood_low_conf:
+                    short_reg = _regime_key(regime)
+                    conf_tier = (
+                        f"Low confidence ({short_reg} · nearest similarity {min_tan:.2f} "
+                        "— insufficient evidence)"
+                    )
+                else:
+                    conf_tier = _compute_confidence_tier(regime, known_sev)
+
                 analysis = PairAnalysis(
                     drug_a=ba.drug_name,
                     drug_b=bb.drug_name,
@@ -957,6 +1021,8 @@ class IMEPInferenceEngine:
                     known_ddinter_severity=known_sev,
                     min_train_tanimoto=min_tan,
                     confidence_tier=conf_tier,
+                    clinical_mechanism=clinical_mechanism,
+                    ood_low_confidence=ood_low_conf,
                 )
                 ckey = (ba.drug_name.lower(), bb.drug_name.lower(), mode)
                 self._pair_cache[ckey] = analysis

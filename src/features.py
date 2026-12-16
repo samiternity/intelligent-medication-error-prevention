@@ -84,8 +84,70 @@ class DrugFeatures:
     chemberta_emb: np.ndarray | None = None
 
 
+_METAL_ATOMIC_NUMBERS: Final[frozenset[int]] = frozenset(
+    {3, 11, 12, 13, 19, 20, 25, 26, 29, 30, 38, 47, 56, 78, 83}
+)
+_POLYVALENT_CATION_SYMBOLS: Final[dict[int, str]] = {
+    12: "Mg2+",
+    13: "Al3+",
+    20: "Ca2+",
+    26: "Fe2+/Fe3+",
+    30: "Zn2+",
+}
+
+
+def is_inorganic_salt_or_metal(smiles: str) -> bool:
+    """Return True if a SMILES represents an inorganic salt, electrolyte, or metal-ion therapy.
+
+    Exempts multi-fragment ionic compounds containing a metal atom and no organic
+    carbon skeleton (>=2 carbon atoms in any fragment), such as calcium carbonate
+    (``[Ca+2].O=C([O-])[O-]``), magnesium hydroxide, or ferrous sulfate.
+    """
+    if not isinstance(smiles, str) or not smiles.strip():
+        return False
+    try:
+        with rdBase.BlockLogs():
+            mol = Chem.MolFromSmiles(smiles.strip())
+            if mol is None or mol.GetNumAtoms() == 0:
+                return False
+            has_metal = any(atom.GetAtomicNum() in _METAL_ATOMIC_NUMBERS for atom in mol.GetAtoms())
+            if not has_metal:
+                return False
+            frags = Chem.GetMolFrags(mol, asMols=True)
+            max_carbons = max(
+                (sum(1 for a in frag.GetAtoms() if a.GetAtomicNum() == 6) for frag in frags),
+                default=0,
+            )
+            return max_carbons <= 1
+    except Exception:
+        return False
+
+
+def extract_polyvalent_cations(smiles: str) -> tuple[str, ...]:
+    """Return sorted divalent/trivalent metal cation labels present in a SMILES string."""
+    if not isinstance(smiles, str) or not smiles.strip():
+        return ()
+    try:
+        with rdBase.BlockLogs():
+            mol = Chem.MolFromSmiles(smiles.strip())
+            if mol is None:
+                return ()
+            cations = {
+                _POLYVALENT_CATION_SYMBOLS[atom.GetAtomicNum()]
+                for atom in mol.GetAtoms()
+                if atom.GetAtomicNum() in _POLYVALENT_CATION_SYMBOLS
+            }
+            return tuple(sorted(cations))
+    except Exception:
+        return ()
+
+
 def sanitize_smiles(smiles: str) -> str | None:
-    """Validate, strip salt/counterion fragments, and canonicalize a SMILES string.
+    """Validate, strip organic counterion salts, and canonicalize a SMILES string.
+
+    Inorganic salts, electrolytes, and metal-ion therapies (e.g., calcium carbonate
+    ``[Ca+2].O=C([O-])[O-]``) are exempted from largest-fragment salt-stripping so
+    clinically active metal cations are preserved.
 
     Returns ``None`` on invalid or empty SMILES without raising.
     """
@@ -101,14 +163,21 @@ def sanitize_smiles(smiles: str) -> str | None:
                 return None
             frags = Chem.GetMolFrags(mol, asMols=True)
             if len(frags) > 1:
-                mol = max(
-                    frags,
-                    key=lambda frag: (
-                        frag.GetNumHeavyAtoms(),
-                        frag.GetNumAtoms(),
-                        Chem.MolToSmiles(frag, canonical=True),
-                    ),
+                has_metal = any(
+                    atom.GetAtomicNum() in _METAL_ATOMIC_NUMBERS for atom in mol.GetAtoms()
                 )
+                max_carbons = max(
+                    sum(1 for a in frag.GetAtoms() if a.GetAtomicNum() == 6) for frag in frags
+                )
+                if not (has_metal and max_carbons <= 1):
+                    mol = max(
+                        frags,
+                        key=lambda frag: (
+                            frag.GetNumHeavyAtoms(),
+                            frag.GetNumAtoms(),
+                            Chem.MolToSmiles(frag, canonical=True),
+                        ),
+                    )
             return Chem.MolToSmiles(mol, canonical=True)
     except Exception:
         return None

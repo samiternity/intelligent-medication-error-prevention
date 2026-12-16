@@ -335,13 +335,164 @@ ATC_CLASS_CONTRAINDICATIONS: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("B01AA", "N02BA"): (
         "Major",
-        "Major bleeding risk: vitamin K antagonists (B01AA) + salicylates (N02BA) have additive anticoagulant and antiplatelet effects.",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + salicylates (N02BA) have additive anticoagulant and antiplatelet effects. Monitor INR closely, watch for GI bleeding, and consider PPI gastroprotection if dual therapy is clinically required.",
     ),
     ("B01AA", "B01AC"): (
         "Major",
-        "Major bleeding risk: vitamin K antagonists (B01AA) + platelet aggregation inhibitors (B01AC).",
+        "Major bleeding risk: vitamin K antagonists (B01AA) + platelet aggregation inhibitors (B01AC). Monitor INR closely, watch for GI bleeding, and consider PPI gastroprotection if dual therapy is clinically required.",
+    ),
+    ("C01BD", "J01FA"): (
+        "Major",
+        "Major QT-prolongation risk: Class III antiarrhythmics (C01BD) + macrolides (J01FA) increase torsades de pointes risk.",
+    ),
+    ("C01BD", "J01MA"): (
+        "Major",
+        "Major QT-prolongation risk: Class III antiarrhythmics (C01BD) + fluoroquinolones (J01MA) increase torsades de pointes risk.",
+    ),
+    ("C01BD", "N05A"): (
+        "Major",
+        "Major QT-prolongation risk: Class III antiarrhythmics (C01BD) + antipsychotics (N05A) increase torsades de pointes risk.",
+    ),
+    ("C01BD", "A04AA"): (
+        "Major",
+        "Major QT-prolongation risk: Class III antiarrhythmics (C01BD) + 5-HT3 antagonists (A04AA) increase torsades de pointes risk.",
     ),
 }
+
+_MAOI_LIKE_DRUGS: frozenset[str] = frozenset(
+    {"linezolid", "methylene blue", "phenelzine", "tranylcypromine", "isocarboxazid", "selegiline", "rasagiline", "moclobemide"}
+)
+_MAOI_ATC_PREFIXES: tuple[str, ...] = ("N06AF", "N06AG", "J01XX08", "V03AB17")
+_SEROTONERGIC_PARTNER_ATC_PREFIXES: tuple[str, ...] = (
+    "N06AB",  # SSRIs
+    "N06AX",  # SNRIs / other serotonergic antidepressants
+    "N06AA",  # TCAs
+    "N02AX",  # Serotonergic opioids (e.g., tramadol)
+    "N02CC",  # Triptans
+)
+_SEROTONERGIC_PARTNER_DRUGS: frozenset[str] = frozenset(
+    {"meperidine", "pethidine", "fentanyl", "methadone", "tramadol", "dextromethorphan"}
+)
+_STRONG_CYP3A4_INHIBITORS: frozenset[str] = frozenset(
+    {"clarithromycin", "erythromycin", "itraconazole", "ketoconazole", "voriconazole", "posaconazole", "ritonavir", "cobicistat"}
+)
+_NARROW_TI_CYP3A4_SUBSTRATES: frozenset[str] = frozenset(
+    {"simvastatin", "lovastatin", "colchicine", "ergotamine", "dihydroergotamine"}
+)
+_CATION_CHELATED_ATC_PREFIXES: tuple[str, ...] = ("H03AA", "J01MA", "J01AA")
+_POLYVALENT_CATION_ATC_PREFIXES: tuple[str, ...] = ("A02AC", "A12AA", "B03AA")
+_PGP_DIGOXIN_INHIBITORS: frozenset[str] = frozenset(
+    {"amiodarone", "verapamil", "dronedarone", "clarithromycin", "itraconazole", "quinidine"}
+)
+_WARFARIN_CYP2C9_AZOLES: frozenset[str] = frozenset(
+    {"fluconazole", "voriconazole", "miconazole"}
+)
+_RAAS_INHIBITOR_PREFIXES: tuple[str, ...] = ("C09A", "C09C")
+_K_SPARING_DIURETIC_PREFIXES: tuple[str, ...] = ("C03D",)
+_K_SPARING_DRUGS: frozenset[str] = frozenset({"spironolactone", "eplerenone", "amiloride", "triamterene"})
+
+
+def check_pair_clinical_contraindication(
+    drug_a: str,
+    atc_codes_a: list[str] | tuple[str, ...],
+    drug_b: str,
+    atc_codes_b: list[str] | tuple[str, ...],
+    smiles_a: str = "",
+    smiles_b: str = "",
+) -> tuple[str, str] | None:
+    """Check deterministic pairwise pharmacodynamic, metabolic, and chelation rules.
+
+    Returns ``(severity, mechanism_explanation)`` when a curated clinical rule fires,
+    else ``None``.
+    """
+    from src.features import extract_polyvalent_cations
+
+    name_a = drug_a.strip().lower()
+    name_b = drug_b.strip().lower()
+    codes_a = [c.strip().upper() for c in atc_codes_a if c and c.strip()]
+    codes_b = [c.strip().upper() for c in atc_codes_b if c and c.strip()]
+
+    # 1. Serotonin Syndrome: MAOI / Linezolid / Methylene Blue + SSRI/SNRI/TCA/serotonergic opioid
+    is_maoi_a = name_a in _MAOI_LIKE_DRUGS or _drug_matches_prefixes(codes_a, _MAOI_ATC_PREFIXES)
+    is_maoi_b = name_b in _MAOI_LIKE_DRUGS or _drug_matches_prefixes(codes_b, _MAOI_ATC_PREFIXES)
+    is_sero_a = name_a in _SEROTONERGIC_PARTNER_DRUGS or _drug_matches_prefixes(
+        codes_a, _SEROTONERGIC_PARTNER_ATC_PREFIXES
+    )
+    is_sero_b = name_b in _SEROTONERGIC_PARTNER_DRUGS or _drug_matches_prefixes(
+        codes_b, _SEROTONERGIC_PARTNER_ATC_PREFIXES
+    )
+    if (is_maoi_a and is_sero_b) or (is_maoi_b and is_sero_a):
+        return (
+            "Major",
+            "Contraindicated (Serotonin Syndrome): MAOI-like activity (e.g., linezolid, MAOIs, "
+            "methylene blue) combined with serotonergic agents (SSRIs, SNRIs, TCAs, serotonergic "
+            "opioids) risks life-threatening serotonin toxicity.",
+        )
+
+    # 2. Strong CYP3A4 inhibitors + narrow-TI CYP3A4 substrates
+    if (name_a in _STRONG_CYP3A4_INHIBITORS and name_b in _NARROW_TI_CYP3A4_SUBSTRATES) or (
+        name_b in _STRONG_CYP3A4_INHIBITORS and name_a in _NARROW_TI_CYP3A4_SUBSTRATES
+    ):
+        return (
+            "Major",
+            "Major metabolic contraindication: strong CYP3A4 inhibition markedly increases "
+            "exposure to narrow-therapeutic-index CYP3A4 substrates (e.g., rhabdomyolysis or toxicity risk).",
+        )
+
+    # 2b. Digoxin + strong P-gp inhibitors (amiodarone, verapamil, dronedarone, clarithromycin)
+    if (name_a == "digoxin" and name_b in _PGP_DIGOXIN_INHIBITORS) or (
+        name_b == "digoxin" and name_a in _PGP_DIGOXIN_INHIBITORS
+    ):
+        return (
+            "Major",
+            "Major digoxin toxicity risk: P-gp inhibition increases serum digoxin levels by "
+            "70-100% (risk of bradycardia/arrhythmia). Reduce digoxin dose by ~50% and monitor levels.",
+        )
+
+    # 2c. Warfarin + strong CYP2C9 azole antifungals (fluconazole, voriconazole, miconazole)
+    if (name_a == "warfarin" and name_b in _WARFARIN_CYP2C9_AZOLES) or (
+        name_b == "warfarin" and name_a in _WARFARIN_CYP2C9_AZOLES
+    ):
+        return (
+            "Major",
+            "Major bleeding risk: strong CYP2C9 inhibition markedly elevates INR. "
+            "Reduce warfarin dose empirically and monitor INR closely.",
+        )
+
+    # 2d. ACEi/ARB + Potassium-sparing diuretic (hyperkalemia)
+    is_raas_a = _drug_matches_prefixes(codes_a, _RAAS_INHIBITOR_PREFIXES)
+    is_raas_b = _drug_matches_prefixes(codes_b, _RAAS_INHIBITOR_PREFIXES)
+    is_kspar_a = name_a in _K_SPARING_DRUGS or _drug_matches_prefixes(codes_a, _K_SPARING_DIURETIC_PREFIXES)
+    is_kspar_b = name_b in _K_SPARING_DRUGS or _drug_matches_prefixes(codes_b, _K_SPARING_DIURETIC_PREFIXES)
+    if (is_raas_a and is_kspar_b) or (is_raas_b and is_kspar_a):
+        return (
+            "Major",
+            "Major hyperkalemia risk: dual RAAS/aldosterone blockade (ACEi/ARB + potassium-sparing "
+            "diuretic) can cause life-threatening hyperkalemia. Monitor serum K+ and renal function closely.",
+        )
+
+    # 3. ATC Level-4 class contraindications (nitrates+PDE5, warfarin+NSAIDs/antiplatelets, dual QT)
+    atc_hit = check_atc_class_contraindication(codes_a, codes_b)
+    if atc_hit is not None:
+        return atc_hit
+
+    # 4. Divalent/trivalent cation GI chelation / malabsorption
+    cations_a = extract_polyvalent_cations(smiles_a)
+    cations_b = extract_polyvalent_cations(smiles_b)
+    has_cation_a = bool(cations_a) or _drug_matches_prefixes(codes_a, _POLYVALENT_CATION_ATC_PREFIXES)
+    has_cation_b = bool(cations_b) or _drug_matches_prefixes(codes_b, _POLYVALENT_CATION_ATC_PREFIXES)
+    is_chelated_a = _drug_matches_prefixes(codes_a, _CATION_CHELATED_ATC_PREFIXES)
+    is_chelated_b = _drug_matches_prefixes(codes_b, _CATION_CHELATED_ATC_PREFIXES)
+    if (has_cation_a and is_chelated_b) or (has_cation_b and is_chelated_a):
+        ions = cations_a or cations_b
+        ion_str = ", ".join(ions) if ions else "polyvalent metal cations"
+        return (
+            "Moderate",
+            f"GI absorption interaction ({ion_str} chelation): polyvalent cations bind in the "
+            "gastrointestinal tract and reduce absorption; separate administration by at least 4 hours.",
+        )
+
+    return None
 
 
 def check_atc_class_contraindication(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from src.catalog import _INN_USAN_ALIASES, get_drug_route, get_therapeutic_disruption_rank
 from src.guardrails import DEFAULT_ATC_CLASS_DESCRIPTIONS, check_atc_duplicates
 
 MAJOR_DDI_RISK_THRESHOLD: float = 0.55
@@ -105,6 +106,7 @@ class AlternativeRecommendation:
     introduces_atc_duplicate: bool
     introduces_major_ddi: bool
     clinical_note: str
+    therapeutic_priority_rank: int = 2
 
 
 PairScorer = Callable[[str, str], PairRiskPrediction]
@@ -163,6 +165,7 @@ def find_atc_candidates(
     catalog_atc: dict[str, list[str]],
     exclude_drugs: set[str],
     max_candidates: int = 25,
+    catalog_routes: dict[str, str] | None = None,
 ) -> list[tuple[str, str, str, str]]:
     """Discover intra-class ATC Level-4/Level-3 and analgesic bridge substitute candidates.
 
@@ -187,6 +190,28 @@ def find_atc_candidates(
 
     excluded_keys = {name.strip().lower() for name in exclude_drugs if name.strip()}
     excluded_keys.add(target_key)
+    # Also exclude INN/USAN synonyms of target and regimen drugs (e.g. Aspirin <-> Acetylsalicylic acid)
+    synonym_excludes: set[str] = set()
+    for key in excluded_keys:
+        for alias in _INN_USAN_ALIASES.get(key, ()):
+            synonym_excludes.add(alias.strip().lower())
+    excluded_keys |= synonym_excludes
+
+    normalized_routes = (
+        {k.strip().lower(): v.strip().lower() for k, v in catalog_routes.items()}
+        if catalog_routes
+        else {}
+    )
+    target_route = normalized_routes.get(
+        target_key, get_drug_route(canonical_by_key.get(target_key, target_drug), target_codes)
+    )
+
+    def _route_compatible(cand_key: str) -> bool:
+        cand_name = canonical_by_key.get(cand_key, cand_key)
+        cand_route = normalized_routes.get(
+            cand_key, get_drug_route(cand_name, codes_by_key.get(cand_key, []))
+        )
+        return cand_route == target_route
 
     target_l4 = _extract_prefixes(target_codes, 5)
     target_l3 = _extract_prefixes(target_codes, 4)
@@ -198,8 +223,22 @@ def find_atc_candidates(
     bridge_candidates: list[tuple[str, str, str, str]] = []
 
     # 1. Exact ATC Level-4 (5-char chemical subgroup) substitutes
+    seen_canonical_groups: set[str] = set()
+    _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES = frozenset({"thiabendazole"})
+
+    def _synonym_group_key(name_key: str) -> str:
+        aliases = _INN_USAN_ALIASES.get(name_key, ())
+        return min([name_key, *(a.strip().lower() for a in aliases)])
+
     for cand_key in sorted_keys:
-        if cand_key in excluded_keys:
+        if (
+            cand_key in excluded_keys
+            or cand_key in _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES
+            or not _route_compatible(cand_key)
+        ):
+            continue
+        group_key = _synonym_group_key(cand_key)
+        if group_key in seen_canonical_groups:
             continue
         shared_l4 = sorted(target_l4 & _extract_prefixes(codes_by_key[cand_key], 5))
         if shared_l4:
@@ -208,19 +247,33 @@ def find_atc_candidates(
             note = f"Intra-class ATC Level-4 substitute ({code}: {desc})."
             l4_candidates.append((canonical_by_key[cand_key], code, "ATC-L4", note))
             seen_keys.add(cand_key)
+            seen_canonical_groups.add(group_key)
 
-    # 2. Fallback to ATC Level-3 (4-char pharmacological subgroup) if < 3 L4 candidates
+    # 2. Fallback to ATC Level-3 (4-char pharmacological subgroup) if < 3 L4 candidates,
+    # blocking clinically incompatible Level-3 groups (e.g. B01A anticoagulants vs antiplatelets)
+    _BLOCKED_L3_FALLBACKS = frozenset({"B01A", "J02A", "P02C"})
     if len(l4_candidates) < 3:
         for cand_key in sorted_keys:
-            if cand_key in excluded_keys or cand_key in seen_keys:
+            if (
+                cand_key in excluded_keys
+                or cand_key in seen_keys
+                or cand_key in _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES
+                or not _route_compatible(cand_key)
+            ):
                 continue
-            shared_l3 = sorted(target_l3 & _extract_prefixes(codes_by_key[cand_key], 4))
+            group_key = _synonym_group_key(cand_key)
+            if group_key in seen_canonical_groups:
+                continue
+            shared_l3 = sorted(
+                (target_l3 & _extract_prefixes(codes_by_key[cand_key], 4)) - _BLOCKED_L3_FALLBACKS
+            )
             if shared_l3:
                 code = _pick_preferred_code(shared_l3)
                 desc = DEFAULT_ATC_CLASS_DESCRIPTIONS.get(code, f"ATC Level-3 subgroup {code}")
                 note = f"Pharmacological ATC Level-3 substitute ({code}: {desc})."
                 l3_candidates.append((canonical_by_key[cand_key], code, "ATC-L3", note))
                 seen_keys.add(cand_key)
+                seen_canonical_groups.add(group_key)
 
     # 3. Clinical analgesic therapeutic bridge for NSAIDs and salicylates
     bridge_notes_by_key: dict[str, str] = {}
@@ -347,6 +400,16 @@ def recommend_safer_alternatives(
     original_max_risk = max(original_risks)
     original_mean_risk = sum(original_risks) / len(original_risks)
 
+    _, codes_by_key = _normalize_catalog(catalog_atc)
+    target_priority_rank = get_therapeutic_disruption_rank(codes_by_key.get(target_key, []))
+
+    existing_l4_dups = [
+        alert
+        for alert in check_atc_duplicates(ordered_regimen, catalog_atc)
+        if alert.level == 4
+        and (alert.drug_a.lower() == target_key or alert.drug_b.lower() == target_key)
+    ]
+
     candidates = find_atc_candidates(
         target_drug=resolved_target,
         catalog_atc=catalog_atc,
@@ -421,8 +484,14 @@ def recommend_safer_alternatives(
                 introduces_atc_duplicate=introduces_atc_duplicate,
                 introduces_major_ddi=introduces_major_ddi,
                 clinical_note=" ".join(note_parts),
+                therapeutic_priority_rank=target_priority_rank,
             )
         )
+
+    # When target_drug is already in an exact ATC Level-4 duplicate (e.g. Lisinopril + Enalapril)
+    # and every candidate still duplicates that class, suppress swaps (advise discontinuing duplicate).
+    if existing_l4_dups and all(rec.introduces_atc_duplicate for rec in recommendations):
+        return []
 
     recommendations.sort(
         key=lambda rec: (

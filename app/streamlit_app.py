@@ -277,8 +277,10 @@ def _format_drug_option(drug_name: str) -> str:
 
 def _format_confidence_caption(pair: PairAnalysis) -> str:
     """Format a single concise OOD / regime trust caption for the top pair."""
+    if pair.ood_low_confidence:
+        return f"Confidence: {pair.confidence_tier}"
     if pair.known_ddinter_severity is not None:
-        return "Confidence: Known DDInter"
+        return f"Confidence: Known DDInter ({pair.known_ddinter_severity})"
     if pair.regime_badge == REGIME_S0:
         return "Confidence: Warm (S0)"
     if pair.regime_badge == REGIME_S1:
@@ -301,10 +303,17 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
             primary_kind = "major"
             top = max(major_pairs, key=lambda p: p.risk_index)
             st.badge("Major interaction", color="red", icon=":material/dangerous:")
+            db_part = (
+                f"Clinical DB/Rule: {top.known_ddinter_severity} · "
+                if top.known_ddinter_severity
+                else ""
+            )
             st.markdown(
                 f"**{top.drug_a} + {top.drug_b}** — "
-                f"Risk {top.risk_index:.2f} · {top.ddi_prob * 100:.0f}% interaction probability"
+                f"{db_part}Risk {top.risk_index:.2f} · ML prob {top.ddi_prob * 100:.0f}%"
             )
+            if top.clinical_mechanism:
+                st.caption(top.clinical_mechanism)
             if len(major_pairs) > 1:
                 st.caption(f"{len(major_pairs)} major pairs flagged in this regimen.")
         elif result.guardrails.stacking_alerts:
@@ -332,15 +341,34 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                 f"Levenshtein similarity {lasa.levenshtein_similarity:.2f} · "
                 f"Phonetic match: {lasa.phonetic_match}"
             )
-        elif top_pair.risk_index >= 0.35 or top_pair.severity_label == "Moderate":
-            primary_kind = "moderate"
-            st.badge("Moderate interaction", color="orange", icon=":material/warning:")
+        elif top_pair.ood_low_confidence:
+            primary_kind = "ood_low_conf"
+            st.badge("Low confidence — insufficient evidence", color="blue", icon=":material/help:")
             st.markdown(
                 f"**{top_pair.drug_a} + {top_pair.drug_b}** — "
-                f"Risk {top_pair.risk_index:.2f} · {top_pair.ddi_prob * 100:.0f}% interaction probability"
+                f"No known DDInter record; nearest training similarity is low "
+                f"({top_pair.min_train_tanimoto:.2f}). Calibrated risk {top_pair.risk_index:.2f}."
             )
+        elif (
+            top_pair.severity_label == "Moderate"
+            or top_pair.known_ddinter_severity == "Moderate"
+            or top_pair.risk_index >= 0.35
+        ):
+            primary_kind = "moderate"
+            st.badge("Moderate interaction", color="orange", icon=":material/warning:")
+            db_part = (
+                f"Clinical DB/Rule: {top_pair.known_ddinter_severity} · "
+                if top_pair.known_ddinter_severity
+                else ""
+            )
+            st.markdown(
+                f"**{top_pair.drug_a} + {top_pair.drug_b}** — "
+                f"{db_part}Risk {top_pair.risk_index:.2f} · ML prob {top_pair.ddi_prob * 100:.0f}%"
+            )
+            if top_pair.clinical_mechanism:
+                st.caption(top_pair.clinical_mechanism)
         else:
-            st.badge("Low interaction risk", color="green", icon=":material/check_circle:")
+            st.badge("No known interaction", color="green", icon=":material/check_circle:")
             st.markdown(
                 f"Screened {len(result.pair_analyses)} pair(s) with max risk {top_pair.risk_index:.2f} "
                 "and no duplicate-therapy or name-confusion conflicts."
@@ -386,7 +414,9 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                 key=lambda item: (
                     item[1].introduces_major_ddi,
                     item[1].introduces_atc_duplicate,
-                    -item[1].delta_max_risk,
+                    item[1].therapeutic_priority_rank,
+                    -round(item[1].delta_max_risk, 2),
+                    round(item[1].new_regimen_max_risk, 4),
                     item[1].candidate_drug.lower(),
                 )
             )
@@ -426,6 +456,18 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
 
 def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -> None:
     """Render frameless side-by-side RDKit 2D molecules with SHAP/GATv2 switcher."""
+    is_low_or_none = (
+        pair.severity_label in ("None", "Low")
+        or pair.ood_low_confidence
+        or (pair.known_ddinter_severity is None and pair.risk_index < 0.15)
+    )
+    if is_low_or_none:
+        st.info(
+            "No significant interaction signals detected for this pair.",
+            icon=":material/check_circle:",
+        )
+        return
+
     hdr_left, hdr_right = st.columns([2.5, 1.5], vertical_alignment="center")
     with hdr_left:
         st.header("Why this was flagged")
@@ -442,6 +484,10 @@ def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -
 
     method_key = "shap" if xai_choice == "SHAP" else "gatv2"
     explanation = engine.explain_pair(pair.drug_a, pair.drug_b, method=method_key)
+    st.caption(
+        "Highlight legend: **red/orange atoms** = strongest positive contributors to predicted "
+        "interaction risk; **unhighlighted** = minimal contribution."
+    )
 
     c1, c2 = st.columns(2, gap="medium")
     for col, sub_attr in ((c1, explanation.drug_a), (c2, explanation.drug_b)):
@@ -955,8 +1001,16 @@ def main() -> None:
         st.session_state["selected_drugs"] = [
             d for d in st.session_state["selected_drugs"] if d in available
         ]
-    if "active_scenario" not in st.session_state:
-        st.session_state["active_scenario"] = "Warfarin + Aspirin"
+    current_drug_set = {d.lower() for d in st.session_state["selected_drugs"]}
+    matched_scenario = next(
+        (
+            label
+            for label, preset_key in SCENARIO_CHIPS.items()
+            if {d.lower() for d in CLINICAL_PRESETS[preset_key]["drugs"]} == current_drug_set
+        ),
+        None,
+    )
+    st.session_state["active_scenario"] = matched_scenario
     if "model_mode" not in st.session_state:
         st.session_state["model_mode"] = MODEL_MODE_HYBRID
     if "last_swap" not in st.session_state:
