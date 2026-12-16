@@ -81,6 +81,11 @@ DEFAULT_ATC_CLASS_DESCRIPTIONS: dict[str, str] = {
     "R06A": "Antihistamines for systemic use",
     "R06AE": "Piperazine derivatives (Antihistamines)",
     "R06AX": "Other antihistamines for systemic use",
+    "C03DA": "Aldosterone antagonists (Potassium-sparing diuretics)",
+    "C03DB": "Other potassium-sparing agents",
+    "C01BD": "Class III antiarrhythmics",
+    "C01AA": "Digitalis glycosides",
+    "J02AC": "Triazole antifungals",
 }
 
 
@@ -382,7 +387,15 @@ _NARROW_TI_CYP3A4_SUBSTRATES: frozenset[str] = frozenset(
 _CATION_CHELATED_ATC_PREFIXES: tuple[str, ...] = ("H03AA", "J01MA", "J01AA")
 _POLYVALENT_CATION_ATC_PREFIXES: tuple[str, ...] = ("A02AC", "A12AA", "B03AA")
 _PGP_DIGOXIN_INHIBITORS: frozenset[str] = frozenset(
-    {"amiodarone", "verapamil", "dronedarone", "clarithromycin", "itraconazole", "quinidine"}
+    {
+        "amiodarone",
+        "verapamil",
+        "dronedarone",
+        "clarithromycin",
+        "itraconazole",
+        "quinidine",
+        "propafenone",
+    }
 )
 _WARFARIN_CYP2C9_AZOLES: frozenset[str] = frozenset(
     {"fluconazole", "voriconazole", "miconazole"}

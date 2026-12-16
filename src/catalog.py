@@ -114,6 +114,26 @@ BRAND_TO_GENERIC_ALIASES: dict[str, str] = {
     "rifadin": "rifampicin",
 }
 
+WITHDRAWN_OR_OBSOLETE_DRUGS: frozenset[str] = frozenset(
+    {
+        "moricizine",
+        "ticlopidine",
+        "digitoxin",
+        "cisapride",
+        "terfenadine",
+        "astemizole",
+        "rofecoxib",
+        "valdecoxib",
+        "propoxyphene",
+        "phenylpropanolamine",
+        "sibutramine",
+        "cerivastatin",
+        "troglitazone",
+        "bromfenac",
+        "thiabendazole",
+    }
+)
+
 
 def _build_generic_to_brands() -> dict[str, tuple[str, ...]]:
     grouped: dict[str, list[str]] = {}

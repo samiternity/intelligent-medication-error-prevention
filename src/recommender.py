@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from src.catalog import _INN_USAN_ALIASES, get_drug_route, get_therapeutic_disruption_rank
+from src.catalog import (
+    _INN_USAN_ALIASES,
+    WITHDRAWN_OR_OBSOLETE_DRUGS,
+    get_drug_route,
+    get_therapeutic_disruption_rank,
+)
 from src.guardrails import DEFAULT_ATC_CLASS_DESCRIPTIONS, check_atc_duplicates
 
 MAJOR_DDI_RISK_THRESHOLD: float = 0.55
@@ -224,7 +229,6 @@ def find_atc_candidates(
 
     # 1. Exact ATC Level-4 (5-char chemical subgroup) substitutes
     seen_canonical_groups: set[str] = set()
-    _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES = frozenset({"thiabendazole"})
 
     def _synonym_group_key(name_key: str) -> str:
         aliases = _INN_USAN_ALIASES.get(name_key, ())
@@ -233,7 +237,7 @@ def find_atc_candidates(
     for cand_key in sorted_keys:
         if (
             cand_key in excluded_keys
-            or cand_key in _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES
+            or cand_key in WITHDRAWN_OR_OBSOLETE_DRUGS
             or not _route_compatible(cand_key)
         ):
             continue
@@ -250,14 +254,15 @@ def find_atc_candidates(
             seen_canonical_groups.add(group_key)
 
     # 2. Fallback to ATC Level-3 (4-char pharmacological subgroup) if < 3 L4 candidates,
-    # blocking clinically incompatible Level-3 groups (e.g. B01A anticoagulants vs antiplatelets)
-    _BLOCKED_L3_FALLBACKS = frozenset({"B01A", "J02A", "P02C"})
+    # blocking clinically incompatible Level-3 groups (e.g. B01A anticoagulants vs antiplatelets,
+    # C01B antiarrhythmics across Vaughn-Williams classes, J02A/P02C)
+    _BLOCKED_L3_FALLBACKS = frozenset({"B01A", "C01B", "J02A", "P02C"})
     if len(l4_candidates) < 3:
         for cand_key in sorted_keys:
             if (
                 cand_key in excluded_keys
                 or cand_key in seen_keys
-                or cand_key in _NON_SYSTEMIC_ANTIFUNGAL_EXCLUDES
+                or cand_key in WITHDRAWN_OR_OBSOLETE_DRUGS
                 or not _route_compatible(cand_key)
             ):
                 continue

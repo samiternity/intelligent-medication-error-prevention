@@ -402,18 +402,31 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
 
         # Single concise OOD / regime trust caption for the top pair
         st.caption(_format_confidence_caption(top_pair))
+        if top_pair.confidence_tier.startswith("Clinical Rule") and top_pair.ddi_prob < 0.30:
+            st.caption(
+                f"Deterministic clinical pharmacology rule overrode the 2D structural ML model "
+                f"(ML prob {top_pair.ddi_prob * 100:.0f}% — electrolyte/transporter/PD risk is not captured by 2D graph alone)."
+            )
 
-        # One Primary Action: Swap to <Top Candidate>
+        # One Primary Action: Swap to <Top Candidate> (strictly safer swaps only)
+        has_warfarin = any(d.lower() == "warfarin" for d in result.drugs)
         ranked_swaps: list[tuple[str, AlternativeRecommendation]] = [
             (target, rec)
             for target, recs in result.recommendations.items()
             for rec in recs
+            if not rec.introduces_major_ddi
+            and not rec.introduces_atc_duplicate
+            and rec.delta_max_risk >= 0.05
         ]
         if ranked_swaps:
             ranked_swaps.sort(
                 key=lambda item: (
                     item[1].introduces_major_ddi,
                     item[1].introduces_atc_duplicate,
+                    # Prefer non-NSAID Acetaminophen over COX-2 NSAIDs when Warfarin is co-prescribed
+                    0
+                    if (has_warfarin and item[1].candidate_drug.lower() == "acetaminophen")
+                    else 1,
                     item[1].therapeutic_priority_rank,
                     -round(item[1].delta_max_risk, 2),
                     round(item[1].new_regimen_max_risk, 4),
@@ -425,6 +438,8 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                 f"Recommended: replace **{top_target}** with **{top_rec.candidate_drug}** "
                 f"(risk {top_rec.original_regimen_max_risk:.2f} → {top_rec.new_regimen_max_risk:.2f})"
             )
+            if top_rec.clinical_note:
+                st.caption(top_rec.clinical_note)
             st.button(
                 f"Swap to {top_rec.candidate_drug}",
                 type="primary",
@@ -452,6 +467,10 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                                 on_click=_apply_swap,
                                 args=(alt_target, alt_rec),
                             )
+        elif primary_kind in ("major", "moderate"):
+            st.caption(
+                "No lower-risk intra-class swap available — manage via clinical monitoring or dose adjustment."
+            )
 
 
 def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -> None:
@@ -465,6 +484,15 @@ def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -
         st.info(
             "No significant interaction signals detected for this pair.",
             icon=":material/check_circle:",
+        )
+        return
+
+    if pair.confidence_tier.startswith("Clinical Rule") and pair.ddi_prob < 0.30:
+        st.info(
+            f"**Flagged by Clinical Pharmacology Rule** (2D ML probability was {pair.ddi_prob * 100:.0f}%): "
+            f"{pair.clinical_mechanism or 'Pharmacodynamic/transporter interaction not captured by 2D molecular structure alone.'} "
+            "2D atom-level SHAP/GATv2 highlights are suppressed to avoid misleading structural attribution.",
+            icon=":material/clinical_notes:",
         )
         return
 
@@ -485,23 +513,24 @@ def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -
     method_key = "shap" if xai_choice == "SHAP" else "gatv2"
     explanation = engine.explain_pair(pair.drug_a, pair.drug_b, method=method_key)
     st.caption(
-        "Highlight legend: **red/orange atoms** = strongest positive contributors to predicted "
+        "Highlight legend: **red/orange/amber atoms** = strongest positive contributors to predicted "
         "interaction risk; **unhighlighted** = minimal contribution."
     )
 
     c1, c2 = st.columns(2, gap="medium")
     for col, sub_attr in ((c1, explanation.drug_a), (c2, explanation.drug_b)):
         with col:
-            st.markdown(f"**{sub_attr.drug_name}**")
-            st.image(
-                _clean_svg(sub_attr.svg),
-                width="stretch",
-                alt=(
-                    f"2D molecular structure of {sub_attr.drug_name} with "
-                    f"{explanation.method} substructure attribution highlights"
-                ),
-            )
-            st.caption(f"Canonical SMILES: `{sub_attr.canonical_smiles}`")
+            with st.container(border=True):
+                st.markdown(f"**{sub_attr.drug_name}**")
+                st.image(
+                    _clean_svg(sub_attr.svg),
+                    width="stretch",
+                    alt=(
+                        f"2D molecular structure of {sub_attr.drug_name} with "
+                        f"{explanation.method} substructure attribution highlights"
+                    ),
+                )
+                st.caption(f"Canonical SMILES: `{sub_attr.canonical_smiles}`")
 
 
 def _render_screening_view(
@@ -1025,6 +1054,7 @@ def main() -> None:
     left, right = st.columns([1.8, 3.2], vertical_alignment="center")
     with left:
         st.title("Medication check")
+        st.badge("Research prototype", color="gray", icon=":material/science:")
     with right:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
             active_view = st.segmented_control(

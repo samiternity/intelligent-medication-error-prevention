@@ -949,7 +949,8 @@ class IMEPInferenceEngine:
                 sev_label = SEVERITY_LABELS[int(np.argmax(sev_tuple))]
                 risk_val = float(compute_risk_index(prob_val, np.asarray(sev_tuple, dtype=np.float64)))
                 regime = _determine_regime_badge(ba.split, bb.split)
-                known_sev = self._lookup_known_ddinter_severity(ba.drug_name, bb.drug_name)
+                db_known_sev = self._lookup_known_ddinter_severity(ba.drug_name, bb.drug_name)
+                known_sev = db_known_sev
                 contra = check_pair_clinical_contraindication(
                     ba.drug_name,
                     ba.atc_codes,
@@ -959,7 +960,8 @@ class IMEPInferenceEngine:
                     smiles_b=bb.canonical_smiles,
                 )
                 clinical_mechanism = contra[1] if contra is not None else None
-                if contra is not None and known_sev is None:
+                rule_only_override = contra is not None and db_known_sev is None
+                if rule_only_override:
                     known_sev = contra[0]
 
                 min_tan = min(
@@ -1006,6 +1008,8 @@ class IMEPInferenceEngine:
                         f"Low confidence ({short_reg} · nearest similarity {min_tan:.2f} "
                         "— insufficient evidence)"
                     )
+                elif rule_only_override:
+                    conf_tier = f"Clinical Rule Override ({effective_clinical_sev})"
                 else:
                     conf_tier = _compute_confidence_tier(regime, known_sev)
 

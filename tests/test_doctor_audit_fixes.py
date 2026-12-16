@@ -17,17 +17,27 @@ def test_lisinopril_spironolactone_major_hyperkalemia(engine: IMEPInferenceEngin
     pair = res.pair_analyses[0]
     assert pair.severity_label == "Major"
     assert pair.risk_index >= 0.60
+    assert pair.confidence_tier.startswith("Clinical Rule Override")
     assert pair.clinical_mechanism is not None
     assert "hyperkalemia" in pair.clinical_mechanism.lower()
 
 
-def test_digoxin_amiodarone_major_pgp_toxicity(engine: IMEPInferenceEngine) -> None:
+def test_digoxin_amiodarone_major_pgp_toxicity_and_no_withdrawn_swaps(
+    engine: IMEPInferenceEngine,
+) -> None:
     res = engine.screen_regimen(["Digoxin", "Amiodarone"])
     pair = res.pair_analyses[0]
     assert pair.severity_label == "Major"
     assert pair.risk_index >= 0.60
+    assert pair.confidence_tier.startswith("Clinical Rule Override")
     assert pair.clinical_mechanism is not None
     assert "digoxin" in pair.clinical_mechanism.lower()
+    all_cands = {
+        rec.candidate_drug.lower()
+        for recs in res.recommendations.values()
+        for rec in recs
+    }
+    assert all_cands.isdisjoint({"moricizine", "digitoxin", "mexiletine", "propafenone"})
 
 
 def test_warfarin_fluconazole_mechanism_and_safe_swaps(engine: IMEPInferenceEngine) -> None:
