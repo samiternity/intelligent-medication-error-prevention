@@ -1,4 +1,4 @@
-"""Persistent user storage, HMAC session tokens, demo state, and doctor export formatters."""
+"""Persistent user storage, HMAC session tokens, chat memory, OAuth 2.0/PKCE, and doctor export formatters."""
 
 from __future__ import annotations
 
@@ -37,14 +37,13 @@ _SEVERITY_RANK: dict[str, int] = {"Major": 3, "Moderate": 2, "Minor": 1, "None":
 
 @dataclass(frozen=True)
 class UserProfile:
-    """Authenticated (or isolated demo) SafeMix user profile."""
+    """Authenticated SafeMix user profile."""
 
     id: int
     username: str
     display_name: str
     preferred_language: str = "auto"
     ui_mode: str = "patient"
-    is_demo: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,9 +60,57 @@ class HistoryEntry:
     created_at: str
 
 
+@dataclass(frozen=True)
+class ChatMessageRecord:
+    """Single persisted website chat message for a user."""
+
+    id: int
+    user_id: int
+    role: str
+    content: str
+    language: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class OAuthClient:
+    """Registered OAuth 2.0 public client for remote MCP connectors."""
+
+    client_id: str
+    client_name: str
+    redirect_uris: list[str]
+    created_at: str
+
+
+@dataclass(frozen=True)
+class OAuthTokenInfo:
+    """Metadata for an issued OAuth 2.0 or personal access Bearer token."""
+
+    id: int
+    user_id: int
+    client_id: str
+    label: str
+    scope: str
+    created_at: str
+    expires_at: str
+    revoked: bool
+
+
 def _utc_now_iso() -> str:
     """Return current UTC timestamp in ISO-8601 format with second precision."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _epoch_to_iso(epoch_seconds: int) -> str:
+    """Convert Unix epoch seconds into an ISO-8601 UTC timestamp string."""
+    return datetime.fromtimestamp(int(epoch_seconds), tz=timezone.utc).isoformat(
+        timespec="seconds"
+    )
+
+
+def _hash_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of a raw Bearer token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -77,52 +124,8 @@ def _b64url_decode(encoded: str) -> bytes:
     return base64.urlsafe_b64decode(encoded + padding)
 
 
-def build_demo_session_state() -> tuple[UserProfile, list[str], list[HistoryEntry]]:
-    """Return an isolated in-memory demo patient profile, cabinet, and history (no DB mutation)."""
-    demo_user = UserProfile(
-        id=-1,
-        username="demo_patient",
-        display_name="Ahmed (Demo Patient)",
-        preferred_language="auto",
-        ui_mode="patient",
-        is_demo=True,
-    )
-    saved_medicines = ["Warfarin", "Aspirin", "Metformin", "Atorvastatin"]
-    history_entries = [
-        HistoryEntry(
-            id=-101,
-            user_id=-1,
-            drugs=["Warfarin", "Aspirin", "Metformin", "Atorvastatin"],
-            max_risk=0.88,
-            top_severity="Major",
-            summary_text=(
-                "Major bleeding interaction flagged between Warfarin and Aspirin; "
-                "Acetaminophen suggested as a safer analgesic bridge."
-            ),
-            source="manual",
-            created_at="2026-04-12T09:30:00+00:00",
-        ),
-        HistoryEntry(
-            id=-102,
-            user_id=-1,
-            drugs=["Metformin", "Atorvastatin", "Acetaminophen"],
-            max_risk=0.18,
-            top_severity="Minor",
-            summary_text=(
-                "No major drug-drug interactions or ATC duplicate therapies detected "
-                "across the 3-drug regimen."
-            ),
-            source="assistant",
-            created_at="2026-04-14T16:15:00+00:00",
-        ),
-    ]
-    return demo_user, saved_medicines, history_entries
-
-
 class SafeMixStore:
     """Dual-backend (PostgreSQL with automatic SQLite fallback) store for SafeMix user data."""
-
-    build_demo_session_state = staticmethod(build_demo_session_state)
 
     def __init__(
         self,
@@ -244,6 +247,49 @@ class SafeMixStore:
                 created_at TEXT NOT NULL
             )
             """,
+            f"""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id {pk},
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT 'auto',
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_clients (
+                client_id TEXT PRIMARY KEY,
+                client_name TEXT NOT NULL,
+                redirect_uris_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS oauth_codes (
+                code TEXT PRIMARY KEY,
+                client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                redirect_uri TEXT NOT NULL,
+                code_challenge TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS oauth_tokens (
+                id {pk},
+                token_hash TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                client_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0
+            )
+            """,
         ]
         with self._lock:
             cursor = self._conn.cursor()
@@ -276,7 +322,6 @@ class SafeMixStore:
             display_name=str(row[2]),
             preferred_language=str(row[3]),
             ui_mode=str(row[4]),
-            is_demo=False,
         )
 
     def create_user(
@@ -363,7 +408,6 @@ class SafeMixStore:
             display_name=cleaned_display,
             preferred_language="auto",
             ui_mode="patient",
-            is_demo=False,
         )
 
     def authenticate_user(self, username: str, password: str) -> UserProfile | None:
@@ -434,7 +478,6 @@ class SafeMixStore:
             "dn": user.display_name,
             "lang": user.preferred_language,
             "mode": user.ui_mode,
-            "demo": bool(user.is_demo),
             "exp": int(time.time()) + int(ttl_seconds),
         }
         payload_bytes = json.dumps(
@@ -472,18 +515,8 @@ class SafeMixStore:
         if not isinstance(exp, (int, float)) or exp <= time.time():
             return None
 
-        if payload.get("demo") is True:
-            return UserProfile(
-                id=int(payload.get("uid", -1)),
-                username=str(payload.get("u", "demo_patient")),
-                display_name=str(payload.get("dn", "Ahmed (Demo Patient)")),
-                preferred_language=str(payload.get("lang", "auto")),
-                ui_mode=str(payload.get("mode", "patient")),
-                is_demo=True,
-            )
-
         uid = payload.get("uid")
-        if not isinstance(uid, int):
+        if not isinstance(uid, int) or isinstance(uid, bool):
             return None
         return self.get_user_by_id(uid)
 
@@ -661,6 +694,488 @@ class SafeMixStore:
         deleted = (cur.rowcount or 0) > 0
         cur.close()
         return deleted
+
+    # ------------------------------------------------------------------
+    # Persistent Website Chat Memory
+    # ------------------------------------------------------------------
+
+    def add_chat_message(
+        self,
+        user_id: int,
+        role: str,
+        content: str,
+        language: str = "auto",
+    ) -> ChatMessageRecord:
+        """Persist a website chat message for `user_id` and return the created record."""
+        cleaned_role = (role or "").strip()
+        if not cleaned_role:
+            raise ValueError("Chat message role must not be empty.")
+        cleaned_content = (content or "").strip()
+        if not cleaned_content:
+            raise ValueError("Chat message content must not be empty.")
+        cleaned_language = (language or "auto").strip() or "auto"
+        created_at = _utc_now_iso()
+
+        with self._lock:
+            if self.backend_name == "postgres":
+                cur = self._execute(
+                    """
+                    INSERT INTO chat_messages (user_id, role, content, language, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (
+                        int(user_id),
+                        cleaned_role,
+                        cleaned_content,
+                        cleaned_language,
+                        created_at,
+                    ),
+                    commit=True,
+                )
+                msg_id = int(cur.fetchone()[0])
+                cur.close()
+            else:
+                cur = self._execute(
+                    """
+                    INSERT INTO chat_messages (user_id, role, content, language, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        int(user_id),
+                        cleaned_role,
+                        cleaned_content,
+                        cleaned_language,
+                        created_at,
+                    ),
+                    commit=True,
+                )
+                msg_id = int(cur.lastrowid)
+                cur.close()
+
+        return ChatMessageRecord(
+            id=msg_id,
+            user_id=int(user_id),
+            role=cleaned_role,
+            content=cleaned_content,
+            language=cleaned_language,
+            created_at=created_at,
+        )
+
+    def list_chat_messages(self, user_id: int, limit: int = 30) -> list[ChatMessageRecord]:
+        """Return the latest `limit` chat messages for `user_id` in chronological order."""
+        safe_limit = max(1, int(limit))
+        cur = self._execute(
+            """
+            SELECT id, user_id, role, content, language, created_at
+            FROM chat_messages
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (int(user_id), safe_limit),
+        )
+        rows = list(cur.fetchall())
+        cur.close()
+        rows.reverse()
+
+        return [
+            ChatMessageRecord(
+                id=int(row[0]),
+                user_id=int(row[1]),
+                role=str(row[2]),
+                content=str(row[3]),
+                language=str(row[4]),
+                created_at=str(row[5]),
+            )
+            for row in rows
+        ]
+
+    def clear_chat_messages(self, user_id: int) -> None:
+        """Delete all persisted chat messages belonging to `user_id`."""
+        cur = self._execute(
+            "DELETE FROM chat_messages WHERE user_id = ?",
+            (int(user_id),),
+            commit=True,
+        )
+        cur.close()
+
+    # ------------------------------------------------------------------
+    # OAuth 2.0 + PKCE & Personal Connect Tokens
+    # ------------------------------------------------------------------
+
+    def register_oauth_client(
+        self,
+        client_name: str,
+        redirect_uris: list[str],
+    ) -> OAuthClient:
+        """Register an OAuth 2.0 public client with validated non-empty redirect URIs."""
+        cleaned_uris: list[str] = []
+        seen: set[str] = set()
+        for raw_uri in redirect_uris:
+            uri = (raw_uri or "").strip()
+            if uri and uri not in seen:
+                seen.add(uri)
+                cleaned_uris.append(uri)
+        if not cleaned_uris:
+            raise ValueError("At least one non-empty redirect URI is required.")
+
+        cleaned_name = (client_name or "").strip() or "SafeMix OAuth Client"
+        client_id = f"safemix_cli_{secrets.token_hex(12)}"
+        created_at = _utc_now_iso()
+
+        cur = self._execute(
+            """
+            INSERT INTO oauth_clients (client_id, client_name, redirect_uris_json, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (client_id, cleaned_name, json.dumps(cleaned_uris), created_at),
+            commit=True,
+        )
+        cur.close()
+
+        return OAuthClient(
+            client_id=client_id,
+            client_name=cleaned_name,
+            redirect_uris=cleaned_uris,
+            created_at=created_at,
+        )
+
+    def get_oauth_client(self, client_id: str) -> OAuthClient | None:
+        """Look up a registered OAuth 2.0 client by `client_id`, or `None` if absent."""
+        cleaned_id = (client_id or "").strip()
+        if not cleaned_id:
+            return None
+        cur = self._execute(
+            """
+            SELECT client_id, client_name, redirect_uris_json, created_at
+            FROM oauth_clients
+            WHERE client_id = ?
+            """,
+            (cleaned_id,),
+        )
+        row = cur.fetchone()
+        cur.close()
+        if row is None:
+            return None
+        try:
+            parsed_uris = json.loads(str(row[2]))
+            if not isinstance(parsed_uris, list):
+                parsed_uris = []
+        except json.JSONDecodeError:
+            parsed_uris = []
+        return OAuthClient(
+            client_id=str(row[0]),
+            client_name=str(row[1]),
+            redirect_uris=[str(u) for u in parsed_uris],
+            created_at=str(row[3]),
+        )
+
+    def create_oauth_code(
+        self,
+        client_id: str,
+        user_id: int,
+        redirect_uri: str,
+        code_challenge: str,
+        scope: str = "read:profile write:medicines",
+        ttl_seconds: int = 300,
+    ) -> str:
+        """Create a short-lived PKCE S256 authorization code for a registered OAuth client."""
+        client = self.get_oauth_client(client_id)
+        if client is None:
+            raise ValueError(f"Unknown OAuth client '{client_id}'.")
+        cleaned_redirect = (redirect_uri or "").strip()
+        if cleaned_redirect not in client.redirect_uris:
+            raise ValueError("Redirect URI is not registered for this OAuth client.")
+        cleaned_challenge = (code_challenge or "").strip()
+        if not cleaned_challenge:
+            raise ValueError("PKCE code_challenge must not be empty.")
+        if self.get_user_by_id(user_id) is None:
+            raise ValueError(f"Unknown user_id {user_id}.")
+
+        cleaned_scope = (scope or "read:profile write:medicines").strip() or (
+            "read:profile write:medicines"
+        )
+        code = secrets.token_urlsafe(32)
+        expires_at = int(time.time()) + int(ttl_seconds)
+
+        cur = self._execute(
+            """
+            INSERT INTO oauth_codes (
+                code, client_id, user_id, redirect_uri,
+                code_challenge, scope, expires_at, used
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+            """,
+            (
+                code,
+                client.client_id,
+                int(user_id),
+                cleaned_redirect,
+                cleaned_challenge,
+                cleaned_scope,
+                expires_at,
+            ),
+            commit=True,
+        )
+        cur.close()
+        return code
+
+    def _insert_oauth_token(
+        self,
+        *,
+        user_id: int,
+        client_id: str,
+        label: str,
+        scope: str,
+        ttl_days: int = 30,
+    ) -> tuple[str, OAuthTokenInfo]:
+        """Generate a `smx_` Bearer token, persist its SHA-256 hash, and return `(raw, info)`."""
+        raw_token = f"smx_{secrets.token_urlsafe(32)}"
+        token_hash = _hash_token(raw_token)
+        created_at = _utc_now_iso()
+        expires_ts = int(time.time()) + int(ttl_days) * 86400
+
+        with self._lock:
+            if self.backend_name == "postgres":
+                cur = self._execute(
+                    """
+                    INSERT INTO oauth_tokens (
+                        token_hash, user_id, client_id, label,
+                        scope, created_at, expires_at, revoked
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                    RETURNING id
+                    """,
+                    (
+                        token_hash,
+                        int(user_id),
+                        client_id,
+                        label,
+                        scope,
+                        created_at,
+                        expires_ts,
+                    ),
+                    commit=True,
+                )
+                token_id = int(cur.fetchone()[0])
+                cur.close()
+            else:
+                cur = self._execute(
+                    """
+                    INSERT INTO oauth_tokens (
+                        token_hash, user_id, client_id, label,
+                        scope, created_at, expires_at, revoked
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                    """,
+                    (
+                        token_hash,
+                        int(user_id),
+                        client_id,
+                        label,
+                        scope,
+                        created_at,
+                        expires_ts,
+                    ),
+                    commit=True,
+                )
+                token_id = int(cur.lastrowid)
+                cur.close()
+
+        info = OAuthTokenInfo(
+            id=token_id,
+            user_id=int(user_id),
+            client_id=client_id,
+            label=label,
+            scope=scope,
+            created_at=created_at,
+            expires_at=_epoch_to_iso(expires_ts),
+            revoked=False,
+        )
+        return raw_token, info
+
+    def exchange_oauth_code(
+        self,
+        code: str,
+        client_id: str,
+        redirect_uri: str,
+        code_verifier: str,
+    ) -> tuple[str, UserProfile, str]:
+        """Verify an OAuth 2.0 authorization code + PKCE S256 verifier and issue a Bearer token."""
+        cleaned_code = (code or "").strip()
+        if not cleaned_code:
+            raise ValueError("Authorization code must not be empty.")
+        if not isinstance(code_verifier, str) or not code_verifier:
+            raise ValueError("PKCE code_verifier must not be empty.")
+
+        try:
+            verifier_bytes = code_verifier.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ValueError("PKCE code_verifier must be ASCII.") from exc
+
+        computed_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier_bytes).digest())
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+
+        with self._lock:
+            cur = self._execute(
+                """
+                SELECT client_id, user_id, redirect_uri, code_challenge,
+                       scope, expires_at, used
+                FROM oauth_codes
+                WHERE code = ?
+                """,
+                (cleaned_code,),
+            )
+            row = cur.fetchone()
+            cur.close()
+
+            if row is None:
+                raise ValueError("Invalid authorization code.")
+
+            row_client_id = str(row[0])
+            row_user_id = int(row[1])
+            row_redirect_uri = str(row[2])
+            row_challenge = str(row[3])
+            row_scope = str(row[4])
+            row_expires_at = int(row[5])
+            row_used = int(row[6])
+
+            if row_used != 0:
+                raise ValueError("Authorization code has already been used.")
+            if row_expires_at <= int(time.time()):
+                raise ValueError("Authorization code has expired.")
+            if row_client_id != (client_id or "").strip():
+                raise ValueError("OAuth client_id mismatch.")
+            if row_redirect_uri != (redirect_uri or "").strip():
+                raise ValueError("OAuth redirect_uri mismatch.")
+            if not hmac.compare_digest(computed_challenge, row_challenge):
+                raise ValueError("PKCE code_verifier verification failed.")
+
+            user = self.get_user_by_id(row_user_id)
+            if user is None:
+                raise ValueError("Associated user no longer exists.")
+
+            client = self.get_oauth_client(row_client_id)
+            label = client.client_name if client is not None else row_client_id
+
+            mark_cur = self._execute(
+                "UPDATE oauth_codes SET used = 1 WHERE code = ?",
+                (cleaned_code,),
+                commit=True,
+            )
+            mark_cur.close()
+
+            raw_token, _ = self._insert_oauth_token(
+                user_id=user.id,
+                client_id=row_client_id,
+                label=label,
+                scope=row_scope,
+                ttl_days=30,
+            )
+
+        return raw_token, user, row_scope
+
+    def issue_personal_access_token(
+        self,
+        user_id: int,
+        label: str = "AI Connector",
+        scope: str = "read:profile write:medicines",
+        ttl_days: int = 30,
+    ) -> tuple[str, OAuthTokenInfo]:
+        """Issue a personal `smx_` Bearer token for direct remote MCP connector auth."""
+        if self.get_user_by_id(user_id) is None:
+            raise ValueError(f"Unknown user_id {user_id}.")
+        cleaned_label = (label or "AI Connector").strip() or "AI Connector"
+        cleaned_scope = (scope or "read:profile write:medicines").strip() or (
+            "read:profile write:medicines"
+        )
+        return self._insert_oauth_token(
+            user_id=int(user_id),
+            client_id="personal",
+            label=cleaned_label,
+            scope=cleaned_scope,
+            ttl_days=int(ttl_days),
+        )
+
+    def verify_oauth_token(self, raw_token: str) -> tuple[UserProfile, str] | None:
+        """Verify a raw Bearer token, returning `(UserProfile, scope)` if valid and active."""
+        if not isinstance(raw_token, str):
+            return None
+        cleaned = raw_token.strip()
+        if not cleaned:
+            return None
+
+        token_hash = _hash_token(cleaned)
+        cur = self._execute(
+            """
+            SELECT user_id, scope, expires_at, revoked
+            FROM oauth_tokens
+            WHERE token_hash = ?
+            """,
+            (token_hash,),
+        )
+        row = cur.fetchone()
+        cur.close()
+        if row is None:
+            return None
+
+        user_id = int(row[0])
+        scope = str(row[1])
+        expires_at = int(row[2])
+        revoked = int(row[3])
+        if revoked != 0 or expires_at <= int(time.time()):
+            return None
+
+        user = self.get_user_by_id(user_id)
+        if user is None:
+            return None
+        return user, scope
+
+    def list_oauth_tokens(self, user_id: int) -> list[OAuthTokenInfo]:
+        """List all OAuth and personal access tokens belonging to `user_id`, newest first."""
+        cur = self._execute(
+            """
+            SELECT id, user_id, client_id, label, scope, created_at, expires_at, revoked
+            FROM oauth_tokens
+            WHERE user_id = ?
+            ORDER BY id DESC
+            """,
+            (int(user_id),),
+        )
+        rows = cur.fetchall()
+        cur.close()
+        return [
+            OAuthTokenInfo(
+                id=int(row[0]),
+                user_id=int(row[1]),
+                client_id=str(row[2]),
+                label=str(row[3]),
+                scope=str(row[4]),
+                created_at=str(row[5]),
+                expires_at=_epoch_to_iso(int(row[6])),
+                revoked=bool(row[7]),
+            )
+            for row in rows
+        ]
+
+    def revoke_oauth_token(self, user_id: int, token_id: int) -> bool:
+        """Revoke an active token owned by `user_id`; returns True if newly revoked."""
+        cur = self._execute(
+            """
+            UPDATE oauth_tokens
+            SET revoked = 1
+            WHERE id = ? AND user_id = ? AND revoked = 0
+            """,
+            (int(token_id), int(user_id)),
+            commit=True,
+        )
+        revoked = (cur.rowcount or 0) > 0
+        cur.close()
+        return revoked
 
 
 # ------------------------------------------------------------------

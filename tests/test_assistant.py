@@ -132,17 +132,25 @@ def test_deterministic_pre_grounding_runs_before_llm(
     assert result.screening_result is not None
     assert result.engine_latency_ms >= 0.0
     assert result.is_rtl_urdu is False
+    assert result.injection_blocked is False
     assert set(result.extracted_drugs) == {"Acetaminophen", "Aspirin", "Warfarin"}
 
     system_msg = captured_messages[0]["content"]
-    assert "VERIFIED SAFEMIX GROUNDING JSON:" in system_msg
-    json_str = system_msg.split("VERIFIED SAFEMIX GROUNDING JSON:\n", 1)[1]
+    assert "<VERIFIED_SAFEMIX_ENGINE_DATA>" in system_msg
+    assert "</VERIFIED_SAFEMIX_ENGINE_DATA>" in system_msg
+    json_str = system_msg.split("<VERIFIED_SAFEMIX_ENGINE_DATA>\n", 1)[1].split(
+        "\n</VERIFIED_SAFEMIX_ENGINE_DATA>", 1
+    )[0]
     payload = json.loads(json_str)
     assert set(payload["drugs"]) == {"Acetaminophen", "Aspirin", "Warfarin"}
     assert payload["top_severity"] == "Major"
     assert len(payload["pairs"]) == 3
     assert "guardrails" in payload
     assert "top_safe_swaps" in payload
+
+    user_msg = captured_messages[-1]["content"]
+    assert user_msg.startswith("<UNTRUSTED_USER_MESSAGE>\n")
+    assert user_msg.endswith("\n</UNTRUSTED_USER_MESSAGE>")
 
 
 def test_groq_to_openrouter_failover(engine: IMEPInferenceEngine) -> None:

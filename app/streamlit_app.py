@@ -1,13 +1,14 @@
-"""SafeMix v5: Patient-first clinical medication safety web application."""
+"""SafeMix v6: Patient-first clinical medication safety web application."""
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import math
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +55,6 @@ from src.storage import (  # noqa: E402
     HistoryEntry,
     SafeMixStore,
     UserProfile,
-    build_demo_session_state,
     format_doctor_summary_html,
     format_doctor_summary_text,
 )
@@ -92,14 +92,75 @@ SCENARIO_CHIPS: dict[str, str] = {
     "Hydralazine + Hydroxyzine": "Hydralazine + Hydroxyzine (ISMP LASA Name-Confusion)",
 }
 
-PATIENT_TABS: list[str] = ["Check Medicines", "Ask Assistant", "My History"]
-CLINICIAN_TABS: list[str] = [
+PATIENT_TABS: tuple[str, ...] = (
     "Check Medicines",
     "Ask Assistant",
     "My History",
+    "AI Connector",
+)
+CLINICIAN_TABS: tuple[str, ...] = (
+    "Check Medicines",
+    "Ask Assistant",
+    "My History",
+    "AI Connector",
     "Benchmarks",
-    "MCP Server",
-]
+)
+
+_SAFEMIX_LOGO_SVG = (
+    '<svg width="30" height="30" viewBox="0 0 32 32" fill="none" '
+    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<path d="M16 2.5L5 6.8V15.4C5 22.1 9.7 27.6 16 29.5C22.3 27.6 27 22.1 27 15.4V6.8L16 2.5Z" '
+    'fill="#0B5E58"/>'
+    '<path d="M16 4.4L6.8 8V15.4C6.8 21.1 10.7 25.8 16 27.5C21.3 25.8 25.2 21.1 25.2 15.4V8L16 4.4Z" '
+    'fill="#0D9488"/>'
+    '<rect x="14.1" y="10.2" width="3.8" height="11.6" rx="1.1" fill="#FFFFFF"/>'
+    '<rect x="10.2" y="14.1" width="11.6" height="3.8" rx="1.1" fill="#FFFFFF"/>'
+    "</svg>"
+)
+
+_CLAUDE_ICON_SVG = (
+    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
+    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<g stroke="#D97757" stroke-width="2.35" stroke-linecap="round">'
+    '<line x1="14" y1="3.2" x2="14" y2="24.8"/>'
+    '<line x1="3.2" y1="14" x2="24.8" y2="14"/>'
+    '<line x1="6.4" y1="6.4" x2="21.6" y2="21.6"/>'
+    '<line x1="21.6" y1="6.4" x2="6.4" y2="21.6"/>'
+    '<line x1="9.9" y1="4" x2="18.1" y2="24"/>'
+    '<line x1="24" y1="9.9" x2="4" y2="18.1"/>'
+    "</g>"
+    '<circle cx="14" cy="14" r="2.2" fill="#D97757"/>'
+    "</svg>"
+)
+
+_CHATGPT_ICON_SVG = (
+    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
+    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    '<g stroke="#10A37F" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M14 5.2C16.2 5.2 18 7 18 9.2V14L13.8 11.6L10.3 13.6V9.2C10.3 7 11.9 5.2 14 5.2Z"/>'
+    '<path d="M21.6 9.6C22.7 11.5 22.1 13.9 20.2 15L16 17.4L16 12.6L12.5 10.6L16.3 8.4C18.2 7.3 20.5 7.7 21.6 9.6Z"/>'
+    '<path d="M21.6 18.4C20.5 20.3 18.1 20.9 16.2 19.8L12 17.4L16.2 15L16.2 11L20 13.2C21.9 14.3 22.7 16.5 21.6 18.4Z"/>'
+    '<path d="M14 22.8C11.8 22.8 10 21 10 18.8V14L14.2 16.4L17.7 14.4V18.8C17.7 21 16.1 22.8 14 22.8Z"/>'
+    '<path d="M6.4 18.4C5.3 16.5 5.9 14.1 7.8 13L12 10.6L12 15.4L15.5 17.4L11.7 19.6C9.8 20.7 7.5 20.3 6.4 18.4Z"/>'
+    '<path d="M6.4 9.6C7.5 7.7 9.9 7.1 11.8 8.2L16 10.6L11.8 13L11.8 17L8 14.8C6.1 13.7 5.3 11.5 6.4 9.6Z"/>'
+    "</g>"
+    "</svg>"
+)
+
+_GEMINI_ICON_SVG = (
+    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
+    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+    "<defs>"
+    '<linearGradient id="safemixGeminiGrad" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">'
+    '<stop offset="0%" stop-color="#4285F4"/>'
+    '<stop offset="100%" stop-color="#8B5CF6"/>'
+    "</linearGradient>"
+    "</defs>"
+    '<path d="M14 2.5C15.1 9.1 18.9 12.9 25.5 14C18.9 15.1 15.1 18.9 14 25.5'
+    'C12.9 18.9 9.1 15.1 2.5 14C9.1 12.9 12.9 9.1 14 2.5Z" '
+    'fill="url(#safemixGeminiGrad)"/>'
+    "</svg>"
+)
 
 LANGUAGE_OPTIONS: dict[str, str] = {
     "Auto": "auto",
@@ -329,35 +390,26 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
 
 
 # ---------------------------------------------------------------------------
-# Auth, Demo State & History Helpers
+# Auth, Chat Memory & History Helpers
 # ---------------------------------------------------------------------------
-
-
-def _ensure_demo_state_initialized() -> None:
-    """Initialize isolated demo cabinet and history in session_state if missing."""
-    if "demo_saved_medicines" not in st.session_state or "demo_history" not in st.session_state:
-        _, demo_saved, demo_hist = build_demo_session_state()
-        st.session_state["demo_saved_medicines"] = list(demo_saved)
-        st.session_state["demo_history"] = list(demo_hist)
 
 
 def _login_user(store: SafeMixStore, user: UserProfile) -> None:
     """Persist authenticated user in session_state and signed URL query param."""
     st.session_state["auth_user"] = user
     st.session_state["last_saved_regimen_sig"] = None
-    if user.is_demo:
-        _, demo_saved, demo_hist = build_demo_session_state()
-        st.session_state["demo_saved_medicines"] = list(demo_saved)
-        st.session_state["demo_history"] = list(demo_hist)
+    st.session_state["chat_loaded_user_id"] = None
+    st.session_state.pop("new_connect_token", None)
     st.query_params["s"] = store.create_session_token(user)
 
 
 def _logout_user() -> None:
     """Sign out cleanly and clear session query param so reload never rehydrates."""
     st.session_state["auth_user"] = None
-    st.session_state.pop("demo_saved_medicines", None)
-    st.session_state.pop("demo_history", None)
     st.session_state["last_saved_regimen_sig"] = None
+    st.session_state["chat_loaded_user_id"] = None
+    st.session_state["chat_messages"] = []
+    st.session_state.pop("new_connect_token", None)
     st.query_params.pop("s", None)
 
 
@@ -365,8 +417,6 @@ def _rehydrate_session(store: SafeMixStore) -> UserProfile | None:
     """Restore authenticated user from HMAC session token on browser/theme reload."""
     user = st.session_state.get("auth_user")
     if isinstance(user, UserProfile):
-        if user.is_demo:
-            _ensure_demo_state_initialized()
         return user
 
     token = st.query_params.get("s")
@@ -374,8 +424,6 @@ def _rehydrate_session(store: SafeMixStore) -> UserProfile | None:
         verified = store.verify_session_token(str(token))
         if verified is not None:
             st.session_state["auth_user"] = verified
-            if verified.is_demo:
-                _ensure_demo_state_initialized()
             return verified
         st.query_params.pop("s", None)
 
@@ -383,16 +431,42 @@ def _rehydrate_session(store: SafeMixStore) -> UserProfile | None:
     return None
 
 
+def _ensure_chat_history_loaded(store: SafeMixStore, user: UserProfile | None) -> None:
+    """Load persisted chat messages once per signed-in user session."""
+    if user is None:
+        if "chat_messages" not in st.session_state:
+            st.session_state["chat_messages"] = []
+        return
+
+    if st.session_state.get("chat_loaded_user_id") == user.id:
+        return
+
+    records = store.list_chat_messages(user.id)
+    st.session_state["chat_messages"] = [
+        {
+            "role": rec.role,
+            "content": rec.content,
+            "is_rtl_urdu": bool(contains_urdu_script(rec.content) or rec.language == "ur"),
+        }
+        for rec in records
+    ]
+    st.session_state["chat_loaded_user_id"] = user.id
+
+
+def _clear_chat_history(store: SafeMixStore, user: UserProfile | None) -> None:
+    """Clear in-session and persisted chat messages for the active user."""
+    if user is not None:
+        store.clear_chat_messages(user.id)
+    st.session_state["chat_messages"] = []
+
+
 def _get_saved_medicines(store: SafeMixStore, user: UserProfile) -> list[str]:
-    """Return saved medicine cabinet for a real or isolated demo user."""
-    if user.is_demo:
-        _ensure_demo_state_initialized()
-        return list(st.session_state.get("demo_saved_medicines", []))
+    """Return saved medicine cabinet for an authenticated user."""
     return store.get_saved_medicines(user.id)
 
 
 def _set_saved_medicines(store: SafeMixStore, user: UserProfile, drugs: list[str]) -> list[str]:
-    """Update saved medicine cabinet for a real or isolated demo user."""
+    """Update saved medicine cabinet for an authenticated user."""
     cleaned: list[str] = []
     seen: set[str] = set()
     for drug in drugs:
@@ -400,28 +474,16 @@ def _set_saved_medicines(store: SafeMixStore, user: UserProfile, drugs: list[str
         if name and name.lower() not in seen:
             seen.add(name.lower())
             cleaned.append(name)
-    if user.is_demo:
-        st.session_state["demo_saved_medicines"] = cleaned
-        return cleaned
     return store.set_saved_medicines(user.id, cleaned)
 
 
 def _get_history_entries(store: SafeMixStore, user: UserProfile) -> list[HistoryEntry]:
-    """Return past check history entries for a real or isolated demo user."""
-    if user.is_demo:
-        _ensure_demo_state_initialized()
-        return list(st.session_state.get("demo_history", []))
+    """Return past check history entries for an authenticated user."""
     return store.list_history(user.id, limit=30)
 
 
 def _delete_history_entry(store: SafeMixStore, user: UserProfile, entry_id: int) -> None:
-    """Delete a single history entry for a real or isolated demo user."""
-    if user.is_demo:
-        _ensure_demo_state_initialized()
-        st.session_state["demo_history"] = [
-            e for e in st.session_state.get("demo_history", []) if e.id != entry_id
-        ]
-        return
+    """Delete a single history entry for an authenticated user."""
     store.delete_history_entry(user.id, entry_id)
 
 
@@ -470,30 +532,14 @@ def _record_history_if_new(
         return
 
     max_risk, top_severity, summary_text = _summarize_result_for_history(result)
-    if user.is_demo:
-        _ensure_demo_state_initialized()
-        current_hist: list[HistoryEntry] = list(st.session_state.get("demo_history", []))
-        min_id = min((e.id for e in current_hist), default=-100)
-        new_entry = HistoryEntry(
-            id=min_id - 1,
-            user_id=user.id,
-            drugs=list(result.drugs),
-            max_risk=max_risk,
-            top_severity=top_severity,
-            summary_text=summary_text,
-            source=source,
-            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        )
-        st.session_state["demo_history"] = [new_entry, *current_hist][:30]
-    else:
-        store.add_history_entry(
-            user_id=user.id,
-            drugs=list(result.drugs),
-            max_risk=max_risk,
-            top_severity=top_severity,
-            summary_text=summary_text,
-            source=source,
-        )
+    store.add_history_entry(
+        user_id=user.id,
+        drugs=list(result.drugs),
+        max_risk=max_risk,
+        top_severity=top_severity,
+        summary_text=summary_text,
+        source=source,
+    )
     st.session_state["last_saved_regimen_sig"] = sig
 
 
@@ -1018,7 +1064,7 @@ def _render_prescription_scanner(assistant: SafeMixAssistant) -> None:
             key="rx_capture_mode",
             label_visibility="collapsed",
         )
-        st.caption("Photos are analyzed in memory and never stored.")
+        st.caption("PNG, JPG, or WEBP up to 5 MB. Compressed in memory and never stored.")
 
         img_file: Any = None
         if capture_mode == "Take Photo":
@@ -1075,6 +1121,12 @@ def _render_prescription_scanner(assistant: SafeMixAssistant) -> None:
                     st.session_state["_pending_drugs"] = list(chosen_scan_drugs[:5])
                     st.session_state["pending_history_source"] = "prescription_photo"
                     st.rerun()
+            elif last_scan.provider_used == "rejected":
+                st.error(
+                    last_scan.notes
+                    or "Image was rejected. Please upload a valid PNG, JPG, or WEBP under 5 MB.",
+                    icon=":material/error:",
+                )
             else:
                 st.warning(
                     last_scan.notes
@@ -1303,20 +1355,28 @@ def _execute_chat_turn(
     active_drugs: list[str],
     language_pref: str,
 ) -> None:
-    """Run one grounded assistant turn, append to chat_messages, and record history."""
+    """Run one grounded assistant turn, persist chat memory, and record history."""
     messages: list[dict[str, Any]] = list(st.session_state.get("chat_messages", []))
     prior_history = [
         {"role": str(m["role"]), "content": str(m["content"])}
         for m in messages
         if m.get("role") in ("user", "assistant")
     ]
+    user_is_rtl = contains_urdu_script(prompt_text)
     messages.append(
         {
             "role": "user",
             "content": prompt_text,
-            "is_rtl_urdu": contains_urdu_script(prompt_text),
+            "is_rtl_urdu": user_is_rtl,
         }
     )
+    if user is not None:
+        store.add_chat_message(
+            user.id,
+            "user",
+            prompt_text,
+            "ur" if user_is_rtl else language_pref,
+        )
 
     turn: AssistantTurnResult = assistant.chat_turn(
         user_message=prompt_text,
@@ -1339,14 +1399,24 @@ def _execute_chat_turn(
         st.session_state["last_screening_result"] = turn.screening_result
         _record_history_if_new(store, user, turn.screening_result, source="chatbot")
 
+    reply_is_rtl = bool(turn.is_rtl_urdu or contains_urdu_script(turn.reply_text))
+    if user is not None:
+        store.add_chat_message(
+            user.id,
+            "assistant",
+            turn.reply_text,
+            "ur" if reply_is_rtl else language_pref,
+        )
+
     messages.append(
         {
             "role": "assistant",
             "content": turn.reply_text,
-            "is_rtl_urdu": bool(turn.is_rtl_urdu or contains_urdu_script(turn.reply_text)),
+            "is_rtl_urdu": reply_is_rtl,
             "engine_verified": turn.screening_result is not None,
             "engine_latency_ms": float(turn.engine_latency_ms),
             "provider_used": turn.provider_used,
+            "injection_blocked": bool(turn.injection_blocked),
             "top_pair_a": top_pair_a,
             "top_pair_b": top_pair_b,
             "is_flagged": is_flagged,
@@ -1364,14 +1434,28 @@ def _render_ask_assistant_tab(
     """Tab 2: Grounded bilingual (English, RTL Urdu, Roman Urdu) clinical assistant."""
     active_drugs = list(st.session_state.get("selected_drugs", []))
 
-    lang_label = st.segmented_control(
-        "Assistant language",
-        options=list(LANGUAGE_OPTIONS.keys()),
-        default="Auto",
-        required=True,
-        key="assistant_lang_label",
-        label_visibility="collapsed",
-    )
+    lang_col, clear_col = st.columns([3.2, 1.0], vertical_alignment="center")
+    with lang_col:
+        lang_label = st.segmented_control(
+            "Assistant language",
+            options=list(LANGUAGE_OPTIONS.keys()),
+            default="Auto",
+            required=True,
+            key="assistant_lang_label",
+            label_visibility="collapsed",
+        )
+    with clear_col:
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            if st.button(
+                "Clear chat",
+                icon=":material/delete_sweep:",
+                key="clear_chat_btn",
+                disabled=len(st.session_state.get("chat_messages", [])) == 0,
+            ):
+                _clear_chat_history(store, user)
+                st.toast("Chat history cleared.", icon=":material/check_circle:")
+                st.rerun()
+
     lang_pref = LANGUAGE_OPTIONS.get(str(lang_label), "auto")
 
     if active_drugs:
@@ -1428,7 +1512,7 @@ def _render_ask_assistant_tab(
         expanded=False,
         icon=":material/photo_camera:",
     ):
-        st.caption("Photos are analyzed in memory and never stored.")
+        st.caption("PNG, JPG, or WEBP up to 5 MB. Compressed in memory and never stored.")
         chat_img = st.file_uploader(
             "Upload prescription photo",
             type=["png", "jpg", "jpeg", "webp"],
@@ -1457,6 +1541,12 @@ def _render_ask_assistant_tab(
                         language_pref=lang_pref,
                     )
                     st.rerun()
+                elif scan.provider_used == "rejected":
+                    st.error(
+                        scan.notes
+                        or "Image was rejected. Please upload a valid PNG, JPG, or WEBP under 5 MB.",
+                        icon=":material/error:",
+                    )
                 else:
                     st.warning(
                         scan.notes or "No recognized medicines found in that photo.",
@@ -1501,6 +1591,9 @@ def _render_ask_assistant_tab(
                     f"Verified by SafeMix Engine (DDInter + Hybrid ML · {latency_ms:.0f} ms · {provider})"
                 )
 
+            if role == "assistant" and msg.get("injection_blocked"):
+                st.caption("Safety guardrail active — verified SafeMix clinical verdict enforced.")
+
             if (
                 role == "assistant"
                 and msg.get("top_pair_a")
@@ -1533,6 +1626,180 @@ def _render_ask_assistant_tab(
                 language_pref=lang_pref,
             )
         st.rerun()
+
+
+@st.dialog("SafeMix Assistant — English / اردو / Roman Urdu", width="large")
+def _render_quick_chat_dialog(
+    store: SafeMixStore,
+    assistant: SafeMixAssistant,
+    user: UserProfile | None,
+) -> None:
+    """Quick-chat modal launched from the floating bottom-right SafeMix button."""
+    active_drugs = list(st.session_state.get("selected_drugs", []))
+
+    lang_label = st.segmented_control(
+        "Language",
+        options=list(LANGUAGE_OPTIONS.keys()),
+        default="Auto",
+        required=True,
+        key="quick_chat_lang",
+        label_visibility="collapsed",
+    )
+    lang_pref = LANGUAGE_OPTIONS.get(str(lang_label), "auto")
+
+    if active_drugs:
+        st.caption(f"Current medicines in context: {', '.join(active_drugs)}")
+
+    q1, q2, q3 = st.columns(3)
+    quick_prompt: str | None = None
+    quick_lang = lang_pref
+    with q1:
+        if st.button(
+            "Check my medicines",
+            icon=":material/medication:",
+            width="stretch",
+            key="quick_starter_check",
+        ):
+            quick_prompt = (
+                f"Please check my current medicines ({', '.join(active_drugs)}) and explain "
+                "any risks simply."
+                if active_drugs
+                else "Please check my current medicines and explain how to stay safe."
+            )
+    with q2:
+        if st.button(
+            "Roman Urdu",
+            icon=":material/chat:",
+            width="stretch",
+            key="quick_starter_roman",
+        ):
+            quick_prompt = (
+                f"Meri dawaiyan ({', '.join(active_drugs)}) check karein aur Roman Urdu mein "
+                "aasan alfaaz mein samjhayein."
+                if active_drugs
+                else "Meri dawaiyon ke baare mein Roman Urdu mein samjhayein."
+            )
+            quick_lang = "roman_ur"
+    with q3:
+        if st.button(
+            "اردو میں بتائیں",
+            icon=":material/chat:",
+            width="stretch",
+            key="quick_starter_urdu",
+        ):
+            quick_prompt = (
+                f"میری دوائیوں ({'، '.join(active_drugs)}) کے باہمی اثرات اردو میں آسان الفاظ میں بتائیں۔"
+                if active_drugs
+                else "میری دوائیوں کے باہمی اثرات اردو میں بتائیں۔"
+            )
+            quick_lang = "ur"
+
+    if quick_prompt is not None:
+        with st.spinner("Verifying with SafeMix Engine..."):
+            _execute_chat_turn(
+                assistant=assistant,
+                store=store,
+                user=user,
+                prompt_text=quick_prompt,
+                active_drugs=active_drugs,
+                language_pref=quick_lang,
+            )
+        st.rerun(scope="fragment")
+
+    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
+    with st.container(height=320):
+        if not messages:
+            st.info(
+                "Ask about your medicines in English, Urdu (اردو), or Roman Urdu. "
+                "Replies are grounded in the SafeMix clinical engine.",
+                icon=":material/chat:",
+            )
+        for msg in messages[-12:]:
+            role = str(msg.get("role", "assistant"))
+            content = str(msg.get("content", ""))
+            is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
+            with st.chat_message(role):
+                if is_rtl:
+                    _render_rtl_urdu_html(content)
+                else:
+                    st.markdown(content)
+                if role == "assistant" and msg.get("engine_verified"):
+                    st.badge(
+                        "Verified by SafeMix Engine",
+                        color="green",
+                        icon=":material/verified:",
+                    )
+                if role == "assistant" and msg.get("injection_blocked"):
+                    st.caption(
+                        "Safety guardrail active — verified SafeMix clinical verdict enforced."
+                    )
+
+    dialog_prompt = st.chat_input(
+        "Ask in English, Urdu, or Roman Urdu...",
+        key="quick_chat_input",
+    )
+    if dialog_prompt:
+        with st.spinner("Verifying with SafeMix Engine..."):
+            _execute_chat_turn(
+                assistant=assistant,
+                store=store,
+                user=user,
+                prompt_text=dialog_prompt,
+                active_drugs=active_drugs,
+                language_pref=lang_pref,
+            )
+        st.rerun(scope="fragment")
+
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button(
+            "Open full Assistant tab",
+            icon=":material/open_in_new:",
+            key="quick_open_full_tab_btn",
+        ):
+            st.session_state["_pending_tab"] = "Ask Assistant"
+            st.rerun()
+        if st.button(
+            "Clear chat",
+            icon=":material/delete_sweep:",
+            key="quick_clear_chat_btn",
+            disabled=len(messages) == 0,
+        ):
+            _clear_chat_history(store, user)
+            st.rerun(scope="fragment")
+
+
+def _render_floating_chat_fab(
+    store: SafeMixStore,
+    assistant: SafeMixAssistant,
+    user: UserProfile | None,
+) -> None:
+    """Render fixed bottom-right floating SafeMix Assistant launcher outside Ask Assistant tab."""
+    st.html(
+        """
+        <style>
+          .st-key-safemix_fab {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            z-index: 999;
+            width: auto !important;
+          }
+          .st-key-safemix_fab button {
+            border-radius: 999px !important;
+            padding: 0.6rem 1.15rem !important;
+            box-shadow: 0 6px 20px rgba(11, 94, 88, 0.28) !important;
+          }
+        </style>
+        """
+    )
+    with st.container(key="safemix_fab"):
+        if st.button(
+            "Ask SafeMix",
+            icon=":material/chat:",
+            type="primary",
+            key="floating_chat_fab",
+        ):
+            _render_quick_chat_dialog(store, assistant, user)
 
 
 # ---------------------------------------------------------------------------
@@ -1568,19 +1835,10 @@ def _render_my_history_tab(
         with st.container(border=True):
             st.subheader("Keep track of your medicines")
             st.markdown(
-                "Sign in from the top-right **Account** menu to save your daily medicines, "
-                "review past safety checks, and download summaries for your doctor."
+                "**Sign in or Create an account** from the top-right **Account** menu to save "
+                "your daily medicines, review past safety checks, download summaries for your "
+                "doctor, and sync with Claude, ChatGPT, or Gemini."
             )
-            if st.button(
-                "Try Demo Patient (Ahmed)",
-                type="primary",
-                icon=":material/person:",
-                key="history_try_demo_btn",
-            ):
-                demo_user, _, _ = build_demo_session_state()
-                _login_user(store, demo_user)
-                st.toast("Signed in as Ahmed (Demo Patient).", icon=":material/check_circle:")
-                st.rerun()
         return
 
     # 1. My Saved Medicines
@@ -2059,94 +2317,312 @@ def _render_benchmarks_view() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tab 5: MCP Server (Doctor / Viva Mode)
+# Tab 4: AI Connector (Patient & Doctor / Viva Modes)
 # ---------------------------------------------------------------------------
 
 
-def _render_mcp_server_tab(engine: IMEPInferenceEngine) -> None:
-    """Tab 5: Model Context Protocol integration guide and interactive live tool runner."""
-    # Share the already-cached engine with src.mcp_server to avoid duplicate loading
+def _svg_img(svg_xml: str, alt: str, size: int = 28) -> str:
+    """Encode an inline SVG as a data-URI <img> so Streamlit's HTML sanitizer preserves it."""
+    b64 = base64.b64encode(svg_xml.encode("utf-8")).decode("ascii")
+    return (
+        f'<img src="data:image/svg+xml;base64,{b64}" width="{size}" height="{size}" '
+        f'alt="{html.escape(alt)}" style="display:block;flex:0 0 auto;" />'
+    )
+
+
+def _render_ai_brand_cards() -> None:
+    """Render side-by-side crisp SVG brand cards for Claude, ChatGPT, and Gemini."""
+    claude_img = _svg_img(_CLAUDE_ICON_SVG, "Claude", 28)
+    chatgpt_img = _svg_img(_CHATGPT_ICON_SVG, "ChatGPT", 28)
+    gemini_img = _svg_img(_GEMINI_ICON_SVG, "Gemini", 28)
+    st.html(
+        f"""
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:8px 0 18px 0;">
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;
+                      border:1px solid rgba(128,128,128,0.22);background:rgba(128,128,128,0.05);">
+            <div style="flex:0 0 auto;display:flex;align-items:center;">{claude_img}</div>
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:0.98rem;line-height:1.25;">Claude</div>
+              <div style="font-size:0.8rem;opacity:0.74;">Custom Connectors</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;
+                      border:1px solid rgba(128,128,128,0.22);background:rgba(128,128,128,0.05);">
+            <div style="flex:0 0 auto;display:flex;align-items:center;">{chatgpt_img}</div>
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:0.98rem;line-height:1.25;">ChatGPT</div>
+              <div style="font-size:0.8rem;opacity:0.74;">Apps &amp; Connectors</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;
+                      border:1px solid rgba(128,128,128,0.22);background:rgba(128,128,128,0.05);">
+            <div style="flex:0 0 auto;display:flex;align-items:center;">{gemini_img}</div>
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:0.98rem;line-height:1.25;">Gemini</div>
+              <div style="font-size:0.8rem;opacity:0.74;">Extensions &amp; MCP</div>
+            </div>
+          </div>
+        </div>
+        """
+    )
+
+
+def _render_ai_connector_tab(
+    engine: IMEPInferenceEngine,
+    store: SafeMixStore,
+    user: UserProfile | None,
+    clinician_mode: bool,
+) -> None:
+    """Tab 4: Simple AI Connector setup for Claude/ChatGPT/Gemini plus Doctor/Viva MCP tools."""
     if mcp_server._ENGINE is None:
         mcp_server._ENGINE = engine
 
-    st.subheader("SafeMix Clinical Safety MCP Server")
+    st.subheader("Use SafeMix inside Claude, ChatGPT, or Gemini")
     st.markdown(
-        "External AI clients such as **Claude Desktop**, **Cursor**, and **ChatGPT / OpenAI Agents** "
-        "can connect to SafeMix (`safemix-clinical-safety`) over the Model Context Protocol (MCP) "
-        "to call our deterministic DDInter, WHO ATC, ISMP LASA, Hybrid ML, and RDKit XAI engine "
-        "as verified clinical tools."
+        "Connect your SafeMix account so your favorite AI checks your saved medicines, "
+        "past safety checks, and chat memory using SafeMix's verified engine."
+    )
+    _render_ai_brand_cards()
+
+    # Step 1 — Connect Your Account (OAuth Sync)
+    st.markdown("#### Step 1 — Connect Your Account")
+    if user is not None:
+        c_lbl, c_btn = st.columns([2.2, 1.3], vertical_alignment="bottom")
+        with c_lbl:
+            key_label = st.text_input(
+                "App label",
+                value="My AI App",
+                placeholder="e.g., My Claude App",
+                key="connect_key_label",
+            )
+        with c_btn:
+            if st.button(
+                "Create Connect Key",
+                type="primary",
+                icon=":material/key:",
+                width="stretch",
+                key="create_connect_key_btn",
+            ):
+                raw_token, token_info = store.issue_personal_access_token(
+                    user.id,
+                    label=key_label.strip() or "My AI App",
+                )
+                st.session_state["new_connect_token"] = (raw_token, token_info.label)
+                st.toast(
+                    f"Connect Key created for {token_info.label}.",
+                    icon=":material/check_circle:",
+                )
+                st.rerun()
+
+        new_token_pair = st.session_state.get("new_connect_token")
+        if isinstance(new_token_pair, tuple) and len(new_token_pair) == 2:
+            raw_token, created_label = new_token_pair
+            st.success(f"New Connect Key ready for **{created_label}**:", icon=":material/key:")
+            st.code(str(raw_token), language="text")
+            st.caption(
+                "Copy this key now — it is shown only once and syncs your saved medicines, "
+                "history, and chat memory."
+            )
+
+        active_tokens = [tok for tok in store.list_oauth_tokens(user.id) if not tok.revoked]
+        if active_tokens:
+            st.markdown("**Connected apps**")
+            for tok in active_tokens:
+                t_info, t_btn = st.columns([3.0, 1.1], vertical_alignment="center")
+                with t_info:
+                    st.markdown(f"**{tok.label}**")
+                    st.caption(f"Connected {_format_history_date(tok.created_at)}")
+                with t_btn:
+                    if st.button(
+                        "Disconnect",
+                        icon=":material/link_off:",
+                        width="stretch",
+                        key=f"disconnect_tok_{tok.id}",
+                    ):
+                        store.revoke_oauth_token(user.id, tok.id)
+                        st.toast(f"Disconnected {tok.label}.", icon=":material/check_circle:")
+                        st.rerun()
+        else:
+            st.caption("No AI apps connected yet. Create a Connect Key above to sync your account.")
+    else:
+        st.info(
+            "Sign in from the top-right Account menu to sync your saved medicines, check history, "
+            "and chat memory with Claude, ChatGPT, or Gemini.",
+            icon=":material/person:",
+        )
+
+    st.divider()
+
+    # Step 2 — Pick Your AI App
+    st.markdown("#### Step 2 — Pick Your AI App")
+    chosen_app = st.segmented_control(
+        "Choose AI App",
+        options=["Claude", "ChatGPT", "Gemini"],
+        default="Claude",
+        required=True,
+        key="ai_connector_app",
+        label_visibility="collapsed",
     )
 
-    with st.expander("Client Configuration (`mcp_config.json`)", expanded=False, icon=":material/hub:"):
-        st.code(get_mcp_client_config_json(REPO_ROOT), language="json")
+    public_url = _read_secret("MCP_PUBLIC_URL")
+    connector_url = public_url if public_url else "http://localhost:8080/mcp"
+    st.caption("SafeMix Remote Connector URL")
+    st.code(connector_url, language="text")
+    if not public_url:
         st.caption(
-            "Launch locally via `uv run python -m src.mcp_server` (stdio) or "
-            "`uv run python -m src.mcp_server --transport streamable-http --port 8080`."
+            "Running locally. Set MCP_PUBLIC_URL in Streamlit secrets or environment when deployed."
         )
 
-    st.subheader("Live MCP Tool Runner")
-    tool_by_name = {t["name"]: t for t in MCP_TOOL_CATALOG}
-    selected_tool = st.selectbox(
-        "Select MCP tool",
-        options=list(tool_by_name.keys()),
-        key="mcp_selected_tool",
-    )
-    st.caption(tool_by_name[selected_tool]["description"])
+    if chosen_app == "Claude":
+        st.markdown(
+            "1. Open **Claude** and go to **Settings → Connectors**.\n"
+            "2. Click **Add custom connector** and paste the SafeMix Connector URL above.\n"
+            "3. Sign in with your SafeMix account (or paste your Connect Key) and ask: "
+            "*\"Check my saved SafeMix medicines for interactions.\"*"
+        )
+    elif chosen_app == "ChatGPT":
+        st.markdown(
+            "1. Open **ChatGPT** and go to **Settings → Apps & Connectors** (or **Custom Connectors**).\n"
+            "2. Click **Add connector** and paste the SafeMix Connector URL above.\n"
+            "3. Authorize your SafeMix account (or paste your Connect Key as a Bearer token) "
+            "and ask ChatGPT to check your medicines."
+        )
+    else:
+        st.markdown(
+            "1. Open **Gemini** (or your Gemini MCP-enabled workspace) and go to **Extensions / MCP Connectors**.\n"
+            "2. Add a new remote MCP server using the SafeMix Connector URL above.\n"
+            "3. Paste your SafeMix Connect Key in the Authorization Bearer field and ask Gemini "
+            "to screen your prescription."
+        )
 
-    if selected_tool == "screen_prescription":
-        drugs_csv = st.text_input(
-            "Drugs (comma-separated, supports brand names)",
-            value="Warfarin, Loprin",
-            key="mcp_screen_drugs",
-        )
-        mcp_model_mode = st.selectbox(
-            "Model mode",
-            options=list(SUPPORTED_MODEL_MODES),
-            key="mcp_screen_model_mode",
-        )
-        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
-            drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
-            st.session_state["mcp_last_output"] = screen_prescription(
-                drugs=drug_list,
-                model_mode=mcp_model_mode,
+    # Doctor / Viva Mode Extra Section
+    if clinician_mode:
+        st.divider()
+        base_url = connector_url.rstrip("/")
+        if base_url.endswith("/mcp"):
+            base_url = base_url[:-4]
+
+        with st.expander(
+            "Developer & OAuth 2.0 MCP Details",
+            expanded=False,
+            icon=":material/hub:",
+        ):
+            st.markdown("**Local `mcp_config.json`**")
+            st.code(get_mcp_client_config_json(REPO_ROOT), language="json")
+            st.caption(
+                "Launch locally via `uv run python -m src.mcp_server` (stdio) or "
+                "`uv run python -m src.mcp_server --transport streamable-http --port 8080`."
             )
 
-    elif selected_tool == "explain_drug_pair_chemistry":
-        c1, c2, c3 = st.columns([2, 2, 1.2])
-        with c1:
-            drug_a = st.text_input("Drug A", value="Warfarin", key="mcp_chem_a")
-        with c2:
-            drug_b = st.text_input("Drug B", value="Aspirin", key="mcp_chem_b")
-        with c3:
-            chem_method = st.selectbox("Method", options=["shap", "gatv2"], key="mcp_chem_method")
-        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
-            st.session_state["mcp_last_output"] = explain_drug_pair_chemistry(
-                drug_a=drug_a,
-                drug_b=drug_b,
-                method=chem_method,
+            st.markdown("**OAuth 2.0 + PKCE Endpoints**")
+            st.code(
+                "\n".join(
+                    [
+                        f"Discovery:    {base_url}/.well-known/oauth-authorization-server",
+                        f"Registration: {base_url}/oauth/register",
+                        f"Authorize:    {base_url}/oauth/authorize",
+                        f"Token:        {base_url}/oauth/token",
+                    ]
+                ),
+                language="text",
             )
 
-    elif selected_tool == "recommend_safer_swaps":
-        drugs_csv = st.text_input(
-            "Drugs (comma-separated)",
-            value="Warfarin, Aspirin",
-            key="mcp_swap_drugs",
-        )
-        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
-            drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
-            st.session_state["mcp_last_output"] = recommend_safer_swaps(drugs=drug_list)
+            st.divider()
+            st.markdown("**Live AI Connector Tool Runner**")
+            clinical_tool_names = (
+                "screen_prescription",
+                "explain_drug_pair_chemistry",
+                "recommend_safer_swaps",
+                "resolve_medicine_name",
+            )
+            tool_by_name = {
+                t["name"]: t for t in MCP_TOOL_CATALOG if t["name"] in clinical_tool_names
+            }
+            selected_tool = st.selectbox(
+                "Select clinical MCP tool",
+                options=list(tool_by_name.keys()),
+                key="mcp_selected_tool",
+            )
+            st.caption(tool_by_name[selected_tool]["description"])
 
-    elif selected_tool == "resolve_medicine_name":
-        query_text = st.text_input(
-            "Brand, generic, or misspelled medicine name",
-            value="Panadol",
-            key="mcp_resolve_query",
-        )
-        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
-            st.session_state["mcp_last_output"] = resolve_medicine_name(query=query_text)
+            if selected_tool == "screen_prescription":
+                drugs_csv = st.text_input(
+                    "Drugs (comma-separated, supports brand names)",
+                    value="Warfarin, Loprin",
+                    key="mcp_screen_drugs",
+                )
+                mcp_model_mode = st.selectbox(
+                    "Model mode",
+                    options=list(SUPPORTED_MODEL_MODES),
+                    key="mcp_screen_model_mode",
+                )
+                if st.button(
+                    "Run Tool",
+                    type="primary",
+                    icon=":material/play_arrow:",
+                    key="run_mcp_btn",
+                ):
+                    drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
+                    st.session_state["mcp_last_output"] = screen_prescription(
+                        drugs=drug_list,
+                        model_mode=mcp_model_mode,
+                    )
 
-    if "mcp_last_output" in st.session_state:
-        st.json(st.session_state["mcp_last_output"])
+            elif selected_tool == "explain_drug_pair_chemistry":
+                c1, c2, c3 = st.columns([2, 2, 1.2])
+                with c1:
+                    drug_a = st.text_input("Drug A", value="Warfarin", key="mcp_chem_a")
+                with c2:
+                    drug_b = st.text_input("Drug B", value="Aspirin", key="mcp_chem_b")
+                with c3:
+                    chem_method = st.selectbox(
+                        "Method",
+                        options=["shap", "gatv2"],
+                        key="mcp_chem_method",
+                    )
+                if st.button(
+                    "Run Tool",
+                    type="primary",
+                    icon=":material/play_arrow:",
+                    key="run_mcp_btn",
+                ):
+                    st.session_state["mcp_last_output"] = explain_drug_pair_chemistry(
+                        drug_a=drug_a,
+                        drug_b=drug_b,
+                        method=chem_method,
+                    )
+
+            elif selected_tool == "recommend_safer_swaps":
+                drugs_csv = st.text_input(
+                    "Drugs (comma-separated)",
+                    value="Warfarin, Aspirin",
+                    key="mcp_swap_drugs",
+                )
+                if st.button(
+                    "Run Tool",
+                    type="primary",
+                    icon=":material/play_arrow:",
+                    key="run_mcp_btn",
+                ):
+                    drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
+                    st.session_state["mcp_last_output"] = recommend_safer_swaps(drugs=drug_list)
+
+            elif selected_tool == "resolve_medicine_name":
+                query_text = st.text_input(
+                    "Brand, generic, or misspelled medicine name",
+                    value="Panadol",
+                    key="mcp_resolve_query",
+                )
+                if st.button(
+                    "Run Tool",
+                    type="primary",
+                    icon=":material/play_arrow:",
+                    key="run_mcp_btn",
+                ):
+                    st.session_state["mcp_last_output"] = resolve_medicine_name(query=query_text)
+
+            if "mcp_last_output" in st.session_state:
+                st.json(st.session_state["mcp_last_output"])
 
 
 # ---------------------------------------------------------------------------
@@ -2156,12 +2632,11 @@ def _render_mcp_server_tab(engine: IMEPInferenceEngine) -> None:
 
 def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> None:
     """Render the top-right Account & Theme popover."""
-    label = user.display_name.split()[0] if user is not None else "Sign in"
+    label = user.display_name.split()[0] if user is not None else "Account"
     with st.popover(label, icon=":material/person:"):
         if user is not None:
             st.markdown(f"**{user.display_name}**")
-            role_note = "Isolated Demo Session" if user.is_demo else f"@{user.username}"
-            st.caption(role_note)
+            st.caption(f"@{user.username}")
             if st.button(
                 "Sign out",
                 icon=":material/logout:",
@@ -2171,28 +2646,8 @@ def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> No
                 _logout_user()
                 st.rerun()
         else:
-            if st.button(
-                "Try Demo Patient (Ahmed)",
-                type="primary",
-                icon=":material/person:",
-                width="stretch",
-                key="popover_demo_btn",
-            ):
-                demo_user, _, _ = build_demo_session_state()
-                _login_user(store, demo_user)
-                st.toast("Signed in as Ahmed (Demo Patient).", icon=":material/check_circle:")
-                st.rerun()
-
-            st.divider()
-            auth_mode = st.segmented_control(
-                "Auth mode",
-                options=["Sign in", "Create account"],
-                default="Sign in",
-                required=True,
-                key="auth_popover_mode",
-                label_visibility="collapsed",
-            )
-            if auth_mode == "Sign in":
+            signin_tab, signup_tab = st.tabs(["Sign in", "Create account"])
+            with signin_tab:
                 with st.form("signin_form", clear_on_submit=False):
                     u_name = st.text_input("Username", key="signin_username")
                     u_pass = st.text_input("Password", type="password", key="signin_password")
@@ -2208,10 +2663,10 @@ def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> No
                             icon=":material/check_circle:",
                         )
                         st.rerun()
-            else:
+            with signup_tab:
                 with st.form("signup_form", clear_on_submit=False):
-                    new_user = st.text_input("Username", placeholder="e.g., ahmed_68")
-                    new_name = st.text_input("Display name", placeholder="e.g., Ahmed Khan")
+                    new_user = st.text_input("Username", placeholder="e.g., sara_k")
+                    new_name = st.text_input("Display name", placeholder="e.g., Sara Khan")
                     new_pass = st.text_input(
                         "Password (6–64 chars)",
                         type="password",
@@ -2249,7 +2704,7 @@ def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> No
 
 
 def main() -> None:
-    """Entry point for the SafeMix v5 Streamlit clinical medication safety app."""
+    """Entry point for the SafeMix v6 Streamlit clinical medication safety app."""
     st.set_page_config(
         page_title="SafeMix — Medication Safety",
         page_icon=":material/medication:",
@@ -2263,6 +2718,7 @@ def main() -> None:
     available = engine.available_drugs()
 
     user = _rehydrate_session(store)
+    _ensure_chat_history_loaded(store, user)
 
     # Apply deferred programmatic navigation / drug-list updates before instantiating widgets
     if "_pending_drugs" in st.session_state:
@@ -2290,18 +2746,25 @@ def main() -> None:
         st.session_state["last_swap"] = None
     if "clinician_mode" not in st.session_state:
         st.session_state["clinician_mode"] = False
-    if "chat_messages" not in st.session_state:
-        st.session_state["chat_messages"] = []
 
     qp_theme = st.query_params.get("theme", "system")
     initial_mode = "Light" if str(qp_theme).lower() == "light" else "System"
     if "ui_theme_mode" not in st.session_state:
         st.session_state["ui_theme_mode"] = initial_mode
 
-    # Decluttered top bar (3 items: SafeMix title, Doctor/Viva toggle, Account popover)
+    # Decluttered top bar (3 items: SafeMix SVG logo + title, Doctor/Viva toggle, Account popover)
     left, right = st.columns([1.8, 3.2], vertical_alignment="center")
     with left:
-        st.title("SafeMix")
+        logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 30)
+        st.html(
+            f"""
+            <div style="display:flex;align-items:center;gap:10px;padding:4px 0;">
+              {logo_img}
+              <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.75rem;
+                           font-weight:700;letter-spacing:-0.02em;line-height:1.1;">SafeMix</span>
+            </div>
+            """
+        )
     with right:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
             clinician_mode = st.toggle("Doctor / Viva", key="clinician_mode")
@@ -2324,7 +2787,7 @@ def main() -> None:
     )
 
     # Programmatic navigation bar (safe reset if switching off Doctor/Viva mode)
-    nav_options = CLINICIAN_TABS if clinician_mode else PATIENT_TABS
+    nav_options = list(CLINICIAN_TABS if clinician_mode else PATIENT_TABS)
     if st.session_state.get("active_tab") not in nav_options:
         st.session_state["active_tab"] = "Check Medicines"
 
@@ -2358,10 +2821,18 @@ def main() -> None:
             store=store,
             user=user,
         )
+    elif active_tab == "AI Connector":
+        _render_ai_connector_tab(
+            engine=engine,
+            store=store,
+            user=user,
+            clinician_mode=bool(clinician_mode),
+        )
     elif active_tab == "Benchmarks":
         _render_benchmarks_view()
-    elif active_tab == "MCP Server":
-        _render_mcp_server_tab(engine)
+
+    if active_tab != "Ask Assistant":
+        _render_floating_chat_fab(store=store, assistant=assistant, user=user)
 
 
 if __name__ == "__main__":
