@@ -7,6 +7,7 @@ import html
 import json
 import math
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -86,7 +87,7 @@ DISCLAIMER_TEXT = (
 )
 
 SCENARIO_CHIPS: dict[str, str] = {
-    "Warfarin + Aspirin": "Warfarin + Aspirin (Major Bleeding DDI)",
+    "Clarithromycin + Simvastatin": "Clarithromycin + Simvastatin (Major CYP3A4 DDI)",
     "Sildenafil + Nitroglycerin": "Sildenafil + Nitroglycerin (Severe Hypotension DDI)",
     "Ibuprofen + Naproxen": "Ibuprofen + Naproxen (ATC M01AE Duplicate Therapy)",
     "Hydralazine + Hydroxyzine": "Hydralazine + Hydroxyzine (ISMP LASA Name-Confusion)",
@@ -1430,6 +1431,99 @@ def _execute_chat_turn(
     st.session_state["chat_messages"] = messages
 
 
+def _md_to_safe_html(text: str) -> str:
+    """Convert basic markdown to safe HTML for chat bubbles."""
+    escaped = html.escape(text.strip())
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"\*(.+?)\*", r"<em>\1</em>", escaped)
+    escaped = re.sub(
+        r"`([^`]+)`",
+        r'<code style="padding:1px 5px;border-radius:4px;background:rgba(128,128,128,0.16);'
+        r'font-size:0.88em;">\1</code>',
+        escaped,
+    )
+    lines = escaped.splitlines()
+    out: list[str] = []
+    in_list = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("- ") or stripped.startswith("• "):
+            if not in_list:
+                out.append('<ul style="margin:0.35rem 0 0.35rem 1.15rem;padding:0;">')
+                in_list = True
+            out.append(f'<li style="margin:0.18rem 0;">{stripped[2:]}</li>')
+        else:
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            if stripped == "":
+                out.append('<div style="height:0.45rem;"></div>')
+            else:
+                out.append(f'<div style="margin:0.12rem 0;">{line}</div>')
+    if in_list:
+        out.append("</ul>")
+    return "".join(out)
+
+
+def _render_chat_bubble(
+    role: str,
+    content: str,
+    *,
+    is_rtl: bool = False,
+    injection_blocked: bool = False,
+) -> None:
+    """Render a modern chat bubble: user on the right, SafeMix assistant on the left."""
+    body_html = _md_to_safe_html(content)
+    rtl_style = (
+        "direction:rtl;text-align:right;font-family:'Noto Nastaliq Urdu','IBM Plex Sans',sans-serif;"
+        "line-height:2.05;"
+        if is_rtl
+        else "line-height:1.55;"
+    )
+    if role == "user":
+        st.html(
+            f"""
+            <div style="display:flex;justify-content:flex-end;margin:0.55rem 0;">
+              <div style="max-width:78%;background:#0D9488;color:#FFFFFF;
+                          padding:0.7rem 1.05rem;border-radius:18px 18px 4px 18px;
+                          font-size:0.95rem;box-shadow:0 2px 8px rgba(13,148,136,0.2);
+                          word-break:break-word;{rtl_style}">
+                {body_html}
+              </div>
+            </div>
+            """
+        )
+    else:
+        avatar_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 18)
+        guard_html = (
+            '<div style="margin-top:0.55rem;padding-top:0.45rem;'
+            'border-top:1px solid rgba(128,128,128,0.18);font-size:0.78rem;opacity:0.72;">'
+            "Safety guardrail active — verified SafeMix clinical verdict enforced."
+            "</div>"
+            if injection_blocked
+            else ""
+        )
+        st.html(
+            f"""
+            <div style="display:flex;justify-content:flex-start;align-items:flex-start;
+                        gap:0.65rem;margin:0.65rem 0;">
+              <div style="flex-shrink:0;width:30px;height:30px;border-radius:50%;
+                          background:rgba(13,148,136,0.12);border:1px solid rgba(13,148,136,0.24);
+                          display:flex;align-items:center;justify-content:center;margin-top:2px;">
+                {avatar_img}
+              </div>
+              <div style="max-width:82%;background:rgba(128,128,128,0.08);
+                          border:1px solid rgba(128,128,128,0.18);
+                          padding:0.82rem 1.1rem;border-radius:4px 18px 18px 18px;
+                          font-size:0.95rem;word-break:break-word;{rtl_style}">
+                {body_html}
+                {guard_html}
+              </div>
+            </div>
+            """
+        )
+
+
 def _render_ask_assistant_tab(
     engine: IMEPInferenceEngine,
     store: SafeMixStore,
@@ -1531,32 +1625,30 @@ def _render_ask_assistant_tab(
         role = str(msg.get("role", "assistant"))
         content = str(msg.get("content", ""))
         is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
-        with st.chat_message(role):
-            if is_rtl:
-                _render_rtl_urdu_html(content)
-            else:
-                st.markdown(content)
+        _render_chat_bubble(
+            role,
+            content,
+            is_rtl=is_rtl,
+            injection_blocked=bool(role == "assistant" and msg.get("injection_blocked")),
+        )
 
-            if role == "assistant" and msg.get("injection_blocked"):
-                st.caption("Safety guardrail active — verified SafeMix clinical verdict enforced.")
-
-            if (
-                role == "assistant"
-                and msg.get("top_pair_a")
-                and msg.get("top_pair_b")
-                and msg.get("is_flagged")
+        if (
+            role == "assistant"
+            and msg.get("top_pair_a")
+            and msg.get("top_pair_b")
+            and msg.get("is_flagged")
+        ):
+            with st.expander(
+                "See Chemical Picture",
+                expanded=False,
+                icon=":material/science:",
             ):
-                with st.expander(
-                    "See Chemical Picture",
-                    expanded=False,
-                    icon=":material/science:",
-                ):
-                    _render_simple_chemical_picture(
-                        engine,
-                        str(msg["top_pair_a"]),
-                        str(msg["top_pair_b"]),
-                        key_prefix=f"chat_{idx}",
-                    )
+                _render_simple_chemical_picture(
+                    engine,
+                    str(msg["top_pair_a"]),
+                    str(msg["top_pair_b"]),
+                    key_prefix=f"chat_{idx}",
+                )
 
     prompt = st.chat_input(
         "Message SafeMix...",
@@ -1703,15 +1795,12 @@ def _render_quick_chat_dialog(
                 role = str(msg.get("role", "assistant"))
                 content = str(msg.get("content", ""))
                 is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
-                with st.chat_message(role):
-                    if is_rtl:
-                        _render_rtl_urdu_html(content)
-                    else:
-                        st.markdown(content)
-                    if role == "assistant" and msg.get("injection_blocked"):
-                        st.caption(
-                            "Safety guardrail active — verified SafeMix clinical verdict enforced."
-                        )
+                _render_chat_bubble(
+                    role,
+                    content,
+                    is_rtl=is_rtl,
+                    injection_blocked=bool(role == "assistant" and msg.get("injection_blocked")),
+                )
 
     if quick_prompt is not None:
         with st.spinner("Checking with SafeMix..."):
@@ -2475,10 +2564,6 @@ def _render_ai_connector_tab(
     )
     st.caption("SafeMix Remote Connector URL")
     st.code(connector_url, language="text")
-    if not public_url:
-        st.caption(
-            "Running locally. Set MCP_PUBLIC_URL in Streamlit secrets or environment when deployed."
-        )
 
     if chosen_app == "Claude":
         st.markdown(
@@ -2717,23 +2802,21 @@ def _render_login_page() -> None:
     if _rehydrate_session(store) is not None:
         st.switch_page(pages["main"])
 
-    _, center, _ = st.columns([1, 2.2, 1])
+    _, center, _ = st.columns([1, 1.8, 1])
     with center:
+        st.html('<div style="height:1.5rem;"></div>')
         with st.container(border=True):
-            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 32)
+            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 30)
             st.html(
                 f"""
-                <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                <div style="display:flex;align-items:center;gap:10px;margin:0.25rem 0 1rem 0;">
                   {logo_img}
-                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.45rem;
+                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.4rem;
                                font-weight:700;letter-spacing:-0.02em;">Sign in to SafeMix</span>
                 </div>
-                <p style="margin:0 0 12px 0;opacity:0.74;font-size:0.92rem;">
-                  Save your medicines, check history, and sync with your AI apps.
-                </p>
                 """
             )
-            with st.form("login_page_form", clear_on_submit=False):
+            with st.form("login_page_form", clear_on_submit=False, border=False):
                 u_name = st.text_input("Username", key="login_page_username")
                 u_pass = st.text_input("Password", type="password", key="login_page_password")
                 submitted = st.form_submit_button(
@@ -2749,22 +2832,21 @@ def _render_login_page() -> None:
                     _login_user(store, authed)
                     st.switch_page(pages["main"])
 
-            b1, b2 = st.columns(2)
-            with b1:
-                if st.button(
-                    "Create an account",
-                    width="stretch",
-                    key="login_to_signup_btn",
-                ):
-                    st.switch_page(pages["signup"])
-            with b2:
-                if st.button(
-                    "Back to SafeMix",
-                    icon=":material/arrow_back:",
-                    width="stretch",
-                    key="login_to_main_btn",
-                ):
-                    st.switch_page(pages["main"])
+            st.divider()
+            if st.button(
+                "Create an account",
+                width="stretch",
+                key="login_to_signup_btn",
+            ):
+                st.switch_page(pages["signup"])
+            if st.button(
+                "Back to SafeMix",
+                icon=":material/arrow_back:",
+                type="tertiary",
+                width="stretch",
+                key="login_to_main_btn",
+            ):
+                st.switch_page(pages["main"])
 
 
 def _render_signup_page() -> None:
@@ -2777,23 +2859,21 @@ def _render_signup_page() -> None:
     if _rehydrate_session(store) is not None:
         st.switch_page(pages["main"])
 
-    _, center, _ = st.columns([1, 2.2, 1])
+    _, center, _ = st.columns([1, 1.8, 1])
     with center:
+        st.html('<div style="height:1.5rem;"></div>')
         with st.container(border=True):
-            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 32)
+            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 30)
             st.html(
                 f"""
-                <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                <div style="display:flex;align-items:center;gap:10px;margin:0.25rem 0 1rem 0;">
                   {logo_img}
-                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.45rem;
-                               font-weight:700;letter-spacing:-0.02em;">Create your SafeMix account</span>
+                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.4rem;
+                               font-weight:700;letter-spacing:-0.02em;">Create account</span>
                 </div>
-                <p style="margin:0 0 12px 0;opacity:0.74;font-size:0.92rem;">
-                  Save your medicines, check history, and sync with your AI apps.
-                </p>
                 """
             )
-            with st.form("signup_page_form", clear_on_submit=False):
+            with st.form("signup_page_form", clear_on_submit=False, border=False):
                 new_name = st.text_input(
                     "Display name",
                     placeholder="e.g., Sara Khan",
@@ -2822,22 +2902,21 @@ def _render_signup_page() -> None:
                 except ValueError as exc:
                     st.error(str(exc), icon=":material/error:")
 
-            b1, b2 = st.columns(2)
-            with b1:
-                if st.button(
-                    "Already have an account? Sign in",
-                    width="stretch",
-                    key="signup_to_login_btn",
-                ):
-                    st.switch_page(pages["login"])
-            with b2:
-                if st.button(
-                    "Back to SafeMix",
-                    icon=":material/arrow_back:",
-                    width="stretch",
-                    key="signup_to_main_btn",
-                ):
-                    st.switch_page(pages["main"])
+            st.divider()
+            if st.button(
+                "Already have an account? Sign in",
+                width="stretch",
+                key="signup_to_login_btn",
+            ):
+                st.switch_page(pages["login"])
+            if st.button(
+                "Back to SafeMix",
+                icon=":material/arrow_back:",
+                type="tertiary",
+                width="stretch",
+                key="signup_to_main_btn",
+            ):
+                st.switch_page(pages["main"])
 
 
 # ---------------------------------------------------------------------------
@@ -2869,7 +2948,7 @@ def _render_main_app() -> None:
 
     # Initialize session state cleanly before widgets
     if "selected_drugs" not in st.session_state:
-        st.session_state["selected_drugs"] = ["Warfarin", "Aspirin"]
+        st.session_state["selected_drugs"] = ["Clarithromycin", "Simvastatin"]
     else:
         st.session_state["selected_drugs"] = [
             d for d in st.session_state["selected_drugs"] if d in available

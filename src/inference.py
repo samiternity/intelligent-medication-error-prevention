@@ -82,6 +82,14 @@ REGIME_S2: str = "S2 (Full-Cold / Novel)"
 MAJOR_RECOMMENDATION_RISK_THRESHOLD: float = 0.45
 
 CLINICAL_PRESETS: dict[str, dict[str, Any]] = {
+    "Clarithromycin + Simvastatin (Major CYP3A4 DDI)": {
+        "drugs": ["Clarithromycin", "Simvastatin"],
+        "description": (
+            "Classic Major CYP3A4 inhibition increasing statin myopathy risk; "
+            "recommends Pravastatin as a safer oral alternative."
+        ),
+        "expected_highlight": "Major CYP3A4 DDI & Safer Substitute",
+    },
     "Warfarin + Aspirin (Major Bleeding DDI)": {
         "drugs": ["Warfarin", "Aspirin"],
         "description": (
