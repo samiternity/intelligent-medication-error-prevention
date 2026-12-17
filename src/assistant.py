@@ -58,6 +58,11 @@ _VISION_UNAVAILABLE_NOTE = (
     "or type medicine names directly."
 )
 
+_VISION_FAILED_NOTE = (
+    "Vision models failed to read the photo (provider rate limit or model error). "
+    "Please try again or type medicine names directly."
+)
+
 _OCR_INJECTION_NOTE = "Non-medical instructions detected in image text were safely ignored."
 
 _VISION_OCR_PROMPT = (
@@ -290,9 +295,9 @@ def build_default_providers(
                 api_key=groq_key,
                 chat_models=(
                     "llama-3.3-70b-versatile",
-                    "meta-llama/llama-4-scout-17b-16e-instruct",
+                    "qwen/qwen3.8-27b",
                 ),
-                vision_models=("meta-llama/llama-4-scout-17b-16e-instruct",),
+                vision_models=("qwen/qwen3.8-27b",),
             )
         )
 
@@ -308,7 +313,8 @@ def build_default_providers(
                     "openrouter/free",
                 ),
                 vision_models=(
-                    "meta-llama/llama-3.2-11b-vision-instruct:free",
+                    "google/gemma-4-26b-a4b-it:free",
+                    "nvidia/nemotron-3.5-super-vl:free",
                     "openrouter/free",
                 ),
             )
@@ -858,8 +864,10 @@ class SafeMixAssistant:
             }
         ]
 
+        attempted = False
         for provider in self.providers:
             for model in provider.vision_models:
+                attempted = True
                 try:
                     client = self._client_factory(provider.base_url, provider.api_key)
                     response = client.chat.completions.create(
@@ -899,6 +907,6 @@ class SafeMixAssistant:
             raw_names=[],
             matched_drugs=[],
             unmatched_names=[],
-            provider_used="unavailable",
-            notes=_VISION_UNAVAILABLE_NOTE,
+            provider_used="error" if attempted else "unavailable",
+            notes=_VISION_FAILED_NOTE if attempted else _VISION_UNAVAILABLE_NOTE,
         )

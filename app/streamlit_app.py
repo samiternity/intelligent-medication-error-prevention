@@ -810,13 +810,6 @@ def _render_patient_verdict_panel(
                     on_click=_apply_swap,
                     args=(top_target, top_rec),
                 )
-            if st.button(
-                "Ask Assistant in Urdu / English",
-                icon=":material/chat:",
-                key="patient_ask_assistant_btn",
-            ):
-                st.session_state["_pending_tab"] = "Ask Assistant"
-                st.rerun()
 
     # Keep chemical expander outside the bordered container (no nested borders)
     if is_flagged and flagged_pair is not None and _pair_is_chemically_explainable(flagged_pair):
@@ -1473,22 +1466,21 @@ def _render_chat_bubble(
     is_rtl: bool = False,
     injection_blocked: bool = False,
 ) -> None:
-    """Render a modern chat bubble: user on the right, SafeMix assistant on the left."""
+    """Render a ChatGPT-style message: compact user pill on right, open assistant prose on left."""
     body_html = _md_to_safe_html(content)
     rtl_style = (
         "direction:rtl;text-align:right;font-family:'Noto Nastaliq Urdu','IBM Plex Sans',sans-serif;"
         "line-height:2.05;"
         if is_rtl
-        else "line-height:1.55;"
+        else "line-height:1.65;"
     )
     if role == "user":
         st.html(
             f"""
-            <div style="display:flex;justify-content:flex-end;margin:0.55rem 0;">
-              <div style="max-width:78%;background:#0D9488;color:#FFFFFF;
-                          padding:0.7rem 1.05rem;border-radius:18px 18px 4px 18px;
-                          font-size:0.95rem;box-shadow:0 2px 8px rgba(13,148,136,0.2);
-                          word-break:break-word;{rtl_style}">
+            <div style="max-width:760px;margin:0.85rem auto;display:flex;justify-content:flex-end;">
+              <div style="max-width:min(72%,520px);background:#0D9488;color:#FFFFFF;
+                          padding:0.65rem 1.05rem;border-radius:20px;
+                          font-size:0.96rem;word-break:break-word;{rtl_style}">
                 {body_html}
               </div>
             </div>
@@ -1497,8 +1489,8 @@ def _render_chat_bubble(
     else:
         avatar_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 18)
         guard_html = (
-            '<div style="margin-top:0.55rem;padding-top:0.45rem;'
-            'border-top:1px solid rgba(128,128,128,0.18);font-size:0.78rem;opacity:0.72;">'
+            '<div style="margin-top:0.6rem;padding-top:0.45rem;'
+            'border-top:1px solid rgba(128,128,128,0.2);font-size:0.78rem;opacity:0.75;">'
             "Safety guardrail active — verified SafeMix clinical verdict enforced."
             "</div>"
             if injection_blocked
@@ -1506,17 +1498,15 @@ def _render_chat_bubble(
         )
         st.html(
             f"""
-            <div style="display:flex;justify-content:flex-start;align-items:flex-start;
-                        gap:0.65rem;margin:0.65rem 0;">
-              <div style="flex-shrink:0;width:30px;height:30px;border-radius:50%;
-                          background:rgba(13,148,136,0.12);border:1px solid rgba(13,148,136,0.24);
+            <div style="max-width:760px;margin:1.05rem auto;display:flex;
+                        justify-content:flex-start;align-items:flex-start;gap:0.85rem;">
+              <div style="flex-shrink:0;width:28px;height:28px;border-radius:50%;
+                          background:rgba(13,148,136,0.12);border:1px solid rgba(13,148,136,0.25);
                           display:flex;align-items:center;justify-content:center;margin-top:2px;">
                 {avatar_img}
               </div>
-              <div style="max-width:82%;background:rgba(128,128,128,0.08);
-                          border:1px solid rgba(128,128,128,0.18);
-                          padding:0.82rem 1.1rem;border-radius:4px 18px 18px 18px;
-                          font-size:0.95rem;word-break:break-word;{rtl_style}">
+              <div style="flex:1;min-width:0;max-width:68ch;padding:0.1rem 0;
+                          font-size:0.97rem;word-break:break-word;{rtl_style}">
                 {body_html}
                 {guard_html}
               </div>
@@ -1729,24 +1719,67 @@ def _render_quick_chat_dialog(
     assistant: SafeMixAssistant,
     user: UserProfile | None,
 ) -> None:
-    """Quick-chat modal launched from the floating bottom-right SafeMix button."""
+    """ChatGPT-style full-visibility modal launched from the bottom-right SafeMix button."""
+    st.html(
+        """
+        <style>
+          [data-testid="stDialog"] div[role="dialog"] {
+            width: min(920px, 94vw) !important;
+            max-width: 94vw !important;
+          }
+          [data-testid="stDialog"] button[aria-label="Close"] {
+            width: 36px !important;
+            height: 36px !important;
+            border-radius: 999px !important;
+            border: 1px solid rgba(128, 128, 128, 0.28) !important;
+            opacity: 0.9 !important;
+          }
+          [data-testid="stDialog"] button[aria-label="Close"]:hover {
+            background: rgba(128, 128, 128, 0.14) !important;
+            opacity: 1 !important;
+          }
+        </style>
+        """
+    )
+
     active_drugs = list(st.session_state.get("selected_drugs", []))
     messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
 
-    if active_drugs:
-        st.caption(f"Medicines in context: {', '.join(active_drugs)}")
+    hdr_left, hdr_right = st.columns([2.6, 1.4], vertical_alignment="center")
+    with hdr_left:
+        if active_drugs:
+            st.caption(f"Medicines in context: {', '.join(active_drugs)}")
+        else:
+            st.caption("Grounded clinical chat · English, اردو, Roman Urdu")
+    with hdr_right:
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            if messages:
+                if st.button(
+                    "New chat",
+                    icon=":material/edit_square:",
+                    key="quick_new_chat_btn",
+                ):
+                    _clear_chat_history(store, user)
+                    st.rerun(scope="fragment")
+            if st.button(
+                "Close",
+                icon=":material/close:",
+                key="quick_close_chat_btn",
+            ):
+                st.rerun()
 
     quick_prompt: str | None = None
-    with st.container(height=340):
+    with st.container(height=520, border=False):
         if not messages:
             st.html(
                 """
-                <div style="text-align:center;padding:1.25rem 0 0.75rem 0;">
-                  <h3 style="margin:0 0 0.35rem 0;font-size:1.25rem;font-weight:600;">
+                <div style="max-width:640px;margin:0 auto;text-align:center;padding:3.25rem 0 1.25rem 0;">
+                  <h3 style="margin:0 0 0.4rem 0;font-size:1.45rem;font-weight:600;
+                             letter-spacing:-0.015em;">
                     How can I help with your medicines?
                   </h3>
-                  <p style="margin:0;opacity:0.74;font-size:0.9rem;">
-                    Ask in English, Urdu, or Roman Urdu.
+                  <p style="margin:0;opacity:0.74;font-size:0.94rem;">
+                    Ask about interactions, safer options, or attach a prescription photo — in English, Urdu, or Roman Urdu.
                   </p>
                 </div>
                 """
@@ -1792,7 +1825,7 @@ def _render_quick_chat_dialog(
                         else "Explain common medicine interaction warning signs in simple words."
                     )
         else:
-            for msg in messages[-12:]:
+            for msg in messages[-20:]:
                 role = str(msg.get("role", "assistant"))
                 content = str(msg.get("content", ""))
                 is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
@@ -1885,16 +1918,6 @@ def _render_quick_chat_dialog(
                     language_pref="auto",
                 )
             st.rerun(scope="fragment")
-
-    if messages:
-        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
-            if st.button(
-                "New chat",
-                icon=":material/edit_square:",
-                key="quick_new_chat_btn",
-            ):
-                _clear_chat_history(store, user)
-                st.rerun(scope="fragment")
 
 
 def _render_floating_chat_fab(

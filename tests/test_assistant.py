@@ -63,10 +63,15 @@ def test_build_default_providers_priority_and_custom() -> None:
     assert providers[0].base_url == "https://api.groq.com/openai/v1"
     assert providers[0].chat_models == (
         "llama-3.3-70b-versatile",
-        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "qwen/qwen3.8-27b",
     )
-    assert providers[0].vision_models == ("meta-llama/llama-4-scout-17b-16e-instruct",)
+    assert providers[0].vision_models == ("qwen/qwen3.8-27b",)
     assert providers[1].base_url == "https://openrouter.ai/api/v1"
+    assert providers[1].vision_models == (
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "openrouter/free",
+    )
     assert providers[2].base_url == "https://example.invalid/v1"
     assert providers[2].chat_models == ("custom-chat",)
     assert providers[2].vision_models == ("custom-vision",)
@@ -247,7 +252,7 @@ def test_extract_medicines_from_image_pakistani_brands(engine: IMEPInferenceEngi
     assert scan.raw_names == ["Loprin 75mg", "Risek 20mg", "UnknownHerbXYZ"]
     assert scan.matched_drugs == ["Aspirin", "Omeprazole"]
     assert scan.unmatched_names == ["UnknownHerbXYZ"]
-    assert scan.provider_used == "groq/meta-llama/llama-4-scout-17b-16e-instruct"
+    assert scan.provider_used == "groq/qwen/qwen3.8-27b"
     assert "Pakistani" in scan.notes
     assert any(
         item.get("type") == "image_url"
@@ -271,3 +276,21 @@ def test_extract_medicines_from_image_unavailable_without_providers(
             "or type medicine names directly."
         ),
     )
+
+
+def test_extract_medicines_from_image_error_when_providers_fail(
+    engine: IMEPInferenceEngine,
+) -> None:
+    def failing_factory(_base_url: str, _api_key: str) -> Any:
+        raise RuntimeError("upstream 404")
+
+    providers = build_default_providers({"GROQ_API_KEY": "gsk_vision"})
+    assistant = SafeMixAssistant(
+        engine=engine,
+        providers=providers,
+        client_factory=failing_factory,
+    )
+    scan = assistant.extract_medicines_from_image(_make_synthetic_png_bytes(64, 64))
+    assert scan.provider_used == "error"
+    assert "No vision API key configured" not in scan.notes
+    assert "failed to read the photo" in scan.notes
