@@ -2468,7 +2468,11 @@ def _render_ai_connector_tab(
     )
 
     public_url = _read_secret("MCP_PUBLIC_URL")
-    connector_url = public_url if public_url else "http://localhost:8080/mcp"
+    connector_url = (
+        public_url
+        if public_url
+        else "https://edqnbuucdswebmhvpnbz.supabase.co/functions/v1/safemix-mcp"
+    )
     st.caption("SafeMix Remote Connector URL")
     st.code(connector_url, language="text")
     if not public_url:
