@@ -2517,9 +2517,8 @@ def _render_ai_connector_tab(
         "Connect your SafeMix account so your favorite AI checks your saved medicines, "
         "past safety checks, and chat memory using SafeMix's verified engine."
     )
-    _render_ai_brand_cards()
 
-    # Step 1 — Copy Connector URL & Connect via Browser OAuth
+    # Step 1 — Copy Connector URL
     public_url = _read_secret("MCP_PUBLIC_URL")
     connector_url = (
         public_url
@@ -2539,6 +2538,23 @@ def _render_ai_connector_tab(
         label_visibility="collapsed",
     )
 
+    app_icon_map = {
+        "Claude": (_CLAUDE_ICON_SVG, "Claude", "Custom Connectors"),
+        "ChatGPT": (_CHATGPT_ICON_SVG, "ChatGPT", "Apps & Connectors"),
+        "Gemini": (_GEMINI_ICON_SVG, "Gemini", "Connected Apps (MCP)"),
+    }
+    svg_src, app_label, app_sub = app_icon_map[chosen_app]
+    app_icon_img = _svg_img(svg_src, app_label, 24)
+    st.html(
+        f"""
+        <div style="display:flex;align-items:center;gap:10px;margin:0.4rem 0 0.65rem 0;">
+          {app_icon_img}
+          <span style="font-weight:700;font-size:1.05rem;">{app_label}</span>
+          <span style="opacity:0.65;font-size:0.86rem;">· {app_sub}</span>
+        </div>
+        """
+    )
+
     if chosen_app == "Claude":
         st.markdown(
             "1. Open **Claude** and go to **Settings → Connectors**.\n"
@@ -2553,9 +2569,9 @@ def _render_ai_connector_tab(
         )
     else:
         st.markdown(
-            "1. Open **Gemini** and go to **Extensions / MCP Connectors**.\n"
-            "2. Add a remote MCP server named **`safemix`** with the URL above.\n"
-            "3. Sign in and click **Approve** when the SafeMix authorization window opens."
+            "1. Open **Gemini** and go to **Settings → Connected Apps → Connect to an MCP server**.\n"
+            "2. Paste the **MCP Server URL** above and click **Next** (Gemini automatically reads the name **`safemix`**).\n"
+            "3. Approve access in the browser window, or expand **Additional settings** if using a manual Connect Key."
         )
 
     st.divider()
@@ -3057,7 +3073,7 @@ def _render_main_app() -> None:
 
     # Initialize session state cleanly before widgets
     if "selected_drugs" not in st.session_state:
-        st.session_state["selected_drugs"] = ["Clarithromycin", "Simvastatin"]
+        st.session_state["selected_drugs"] = []
     else:
         st.session_state["selected_drugs"] = [
             d for d in st.session_state["selected_drugs"] if d in available
