@@ -95,13 +95,11 @@ SCENARIO_CHIPS: dict[str, str] = {
 
 PATIENT_TABS: tuple[str, ...] = (
     "Check Medicines",
-    "Ask Assistant",
     "My History",
     "AI Connector",
 )
 CLINICIAN_TABS: tuple[str, ...] = (
     "Check Medicines",
-    "Ask Assistant",
     "My History",
     "AI Connector",
     "Benchmarks",
@@ -1234,14 +1232,17 @@ def _render_check_medicines_tab(
         placeholder="Type medicine name (e.g., Panadol, Disprin, Warfarin, Risek)",
     )
 
-    st.pills(
-        "Examples",
-        options=list(SCENARIO_CHIPS.keys()),
-        selection_mode="single",
-        key="active_scenario",
-        on_change=_on_scenario_change,
-        label_visibility="collapsed",
-    )
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+        with st.popover("Demo examples", icon=":material/science:"):
+            st.caption("Load a clinical demo pair")
+            for chip_label, preset_key in SCENARIO_CHIPS.items():
+                if st.button(
+                    chip_label,
+                    width="stretch",
+                    key=f"demo_example_{chip_label}",
+                ):
+                    st.session_state["_pending_drugs"] = list(CLINICAL_PRESETS[preset_key]["drugs"])
+                    st.rerun()
 
     _render_prescription_scanner(assistant)
 
@@ -1816,35 +1817,84 @@ def _render_quick_chat_dialog(
 
     dialog_prompt = st.chat_input(
         "Message SafeMix...",
+        accept_file=True,
+        file_type=["png", "jpg", "jpeg", "webp"],
         key="quick_chat_input",
     )
-    if dialog_prompt:
-        with st.spinner("Checking with SafeMix..."):
-            _execute_chat_turn(
-                assistant=assistant,
-                store=store,
-                user=user,
-                prompt_text=dialog_prompt,
-                active_drugs=active_drugs,
-                language_pref="auto",
-            )
-        st.rerun(scope="fragment")
-
-    with st.container(horizontal=True, vertical_alignment="center"):
-        if st.button(
-            "Open full Assistant tab",
-            icon=":material/open_in_new:",
-            key="quick_open_full_tab_btn",
-        ):
-            st.session_state["_pending_tab"] = "Ask Assistant"
-            st.rerun()
-        if messages and st.button(
-            "New chat",
-            icon=":material/edit_square:",
-            key="quick_new_chat_btn",
-        ):
-            _clear_chat_history(store, user)
+    if dialog_prompt is not None:
+        text = str(getattr(dialog_prompt, "text", "") or "").strip()
+        files = list(getattr(dialog_prompt, "files", None) or [])
+        if files:
+            uploaded = files[0]
+            with st.spinner("Reading prescription photo and checking with SafeMix..."):
+                scan = assistant.extract_medicines_from_image(uploaded.getvalue())
+            if scan.provider_used == "rejected":
+                st.error(
+                    scan.notes
+                    or "Image was rejected. Please upload a valid PNG, JPG, or WEBP under 5 MB.",
+                    icon=":material/error:",
+                )
+            elif scan.matched_drugs:
+                scan_drugs = list(scan.matched_drugs[:5])
+                turn_prompt = (
+                    text
+                    if text
+                    else (
+                        f"I attached a prescription photo and found: {', '.join(scan_drugs)}. "
+                        "Are these safe to take together?"
+                    )
+                )
+                with st.spinner("Checking with SafeMix..."):
+                    _execute_chat_turn(
+                        assistant=assistant,
+                        store=store,
+                        user=user,
+                        prompt_text=turn_prompt,
+                        active_drugs=scan_drugs,
+                        language_pref="auto",
+                    )
+                st.rerun(scope="fragment")
+            elif text:
+                st.warning(
+                    scan.notes or "No recognized medicines found in that photo.",
+                    icon=":material/warning:",
+                )
+                with st.spinner("Checking with SafeMix..."):
+                    _execute_chat_turn(
+                        assistant=assistant,
+                        store=store,
+                        user=user,
+                        prompt_text=text,
+                        active_drugs=active_drugs,
+                        language_pref="auto",
+                    )
+                st.rerun(scope="fragment")
+            else:
+                st.warning(
+                    scan.notes or "No recognized medicines found in that photo.",
+                    icon=":material/warning:",
+                )
+        elif text:
+            with st.spinner("Checking with SafeMix..."):
+                _execute_chat_turn(
+                    assistant=assistant,
+                    store=store,
+                    user=user,
+                    prompt_text=text,
+                    active_drugs=active_drugs,
+                    language_pref="auto",
+                )
             st.rerun(scope="fragment")
+
+    if messages:
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            if st.button(
+                "New chat",
+                icon=":material/edit_square:",
+                key="quick_new_chat_btn",
+            ):
+                _clear_chat_history(store, user)
+                st.rerun(scope="fragment")
 
 
 def _render_floating_chat_fab(
@@ -2764,23 +2814,15 @@ def _render_theme_selector() -> None:
 
 
 def _render_header_account_controls(user: UserProfile | None) -> None:
-    """Render top-right Sign in + theme popover (logged out) or user popover (logged in)."""
+    """Render top-right Sign in + theme popover (logged out) or Profile button (logged in)."""
     if user is not None:
         first_name = user.display_name.split()[0]
-        with st.popover(first_name, icon=":material/person:"):
-            st.markdown(f"**{user.display_name}**")
-            st.caption(f"@{user.username}")
-            st.divider()
-            _render_theme_selector()
-            st.divider()
-            if st.button(
-                "Sign out",
-                icon=":material/logout:",
-                width="stretch",
-                key="sign_out_btn",
-            ):
-                _logout_user()
-                st.rerun()
+        if st.button(
+            first_name,
+            icon=":material/person:",
+            key="header_profile_btn",
+        ):
+            st.switch_page(st.session_state["_pages"]["profile"])
     else:
         if st.button(
             "Sign in",
@@ -2790,6 +2832,89 @@ def _render_header_account_controls(user: UserProfile | None) -> None:
             st.switch_page(st.session_state["_pages"]["login"])
         with st.popover("", icon=":material/contrast:", help="Appearance"):
             _render_theme_selector()
+
+
+def _render_profile_page() -> None:
+    """Dedicated /profile page for account info, appearance, workspace mode, and sign-out."""
+    store = load_store()
+    _init_theme_state()
+    _sync_theme_storage()
+    pages = st.session_state["_pages"]
+
+    user = _rehydrate_session(store)
+    if user is None:
+        st.switch_page(pages["login"])
+        return
+
+    saved_meds = store.get_saved_medicines(user.id)
+    initials = "".join(part[0].upper() for part in user.display_name.split()[:2]) or "U"
+
+    _, center, _ = st.columns([1, 2.2, 1])
+    with center:
+        if st.button(
+            "Back to SafeMix",
+            icon=":material/arrow_back:",
+            type="tertiary",
+            key="profile_back_btn",
+        ):
+            st.switch_page(pages["main"])
+
+        st.html(
+            f"""
+            <div style="display:flex;align-items:center;gap:14px;margin:0.75rem 0 1.25rem 0;">
+              <div style="width:48px;height:48px;border-radius:50%;background:#0D9488;
+                          color:#FFFFFF;display:flex;align-items:center;justify-content:center;
+                          font-family:'IBM Plex Sans',sans-serif;font-size:1.15rem;font-weight:700;
+                          flex-shrink:0;">
+                {html.escape(initials)}
+              </div>
+              <div>
+                <div style="font-family:'IBM Plex Sans',sans-serif;font-size:1.35rem;
+                            font-weight:700;letter-spacing:-0.02em;line-height:1.2;">
+                  {html.escape(user.display_name)}
+                </div>
+                <div style="opacity:0.68;font-size:0.9rem;margin-top:2px;">
+                  @{html.escape(user.username)}
+                </div>
+              </div>
+            </div>
+            """
+        )
+
+        with st.container(border=True):
+            st.markdown("**Appearance**")
+            st.segmented_control(
+                "Theme",
+                options=["System", "Light"],
+                required=True,
+                key="ui_theme_mode",
+                on_change=_on_theme_change,
+                label_visibility="collapsed",
+            )
+            st.divider()
+            st.markdown("**Workspace**")
+            st.toggle(
+                "Doctor / Viva Mode",
+                key="clinician_mode",
+                help="Show ML benchmarks, calibration metrics, and developer MCP tools.",
+            )
+            st.divider()
+            st.markdown("**Saved Medicines**")
+            if saved_meds:
+                st.caption(", ".join(saved_meds))
+            else:
+                st.caption("No saved medicines yet.")
+            st.divider()
+            if st.button(
+                "Sign out",
+                icon=":material/logout:",
+                width="stretch",
+                key="profile_sign_out_btn",
+            ):
+                _logout_user()
+                st.switch_page(pages["main"])
+
+        st.caption(DISCLAIMER_TEXT)
 
 
 def _render_login_page() -> None:
@@ -3004,13 +3129,6 @@ def _render_main_app() -> None:
             user=user,
             clinician_mode=bool(clinician_mode),
         )
-    elif active_tab == "Ask Assistant":
-        _render_ask_assistant_tab(
-            engine=engine,
-            store=store,
-            assistant=assistant,
-            user=user,
-        )
     elif active_tab == "My History":
         _render_my_history_tab(
             engine=engine,
@@ -3027,8 +3145,7 @@ def _render_main_app() -> None:
     elif active_tab == "Benchmarks":
         _render_benchmarks_view()
 
-    if active_tab != "Ask Assistant":
-        _render_floating_chat_fab(store=store, assistant=assistant, user=user)
+    _render_floating_chat_fab(store=store, assistant=assistant, user=user)
 
 
 def main() -> None:
@@ -3042,12 +3159,14 @@ def main() -> None:
     main_page = st.Page(_render_main_app, title="SafeMix", url_path="", default=True)
     login_page = st.Page(_render_login_page, title="Sign in — SafeMix", url_path="login")
     signup_page = st.Page(_render_signup_page, title="Create account — SafeMix", url_path="signup")
+    profile_page = st.Page(_render_profile_page, title="Profile — SafeMix", url_path="profile")
     st.session_state["_pages"] = {
         "main": main_page,
         "login": login_page,
         "signup": signup_page,
+        "profile": profile_page,
     }
-    nav = st.navigation([main_page, login_page, signup_page], position="hidden")
+    nav = st.navigation([main_page, login_page, signup_page, profile_page], position="hidden")
     nav.run()
 
 
