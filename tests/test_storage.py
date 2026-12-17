@@ -1,7 +1,9 @@
-"""Tests for SafeMix v5 persistent storage, HMAC sessions, exports, and catalog brand aliases."""
+"""Tests for SafeMix v6 persistent storage, HMAC sessions, chat memory, OAuth/PKCE, exports, and brand aliases."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -9,10 +11,11 @@ import pytest
 from src.catalog import BRAND_TO_GENERIC_ALIASES, resolve_free_text_drugs
 from src.inference import IMEPInferenceEngine
 from src.storage import (
-    HistoryEntry,
+    ChatMessageRecord,
+    OAuthClient,
+    OAuthTokenInfo,
     SafeMixStore,
     UserProfile,
-    build_demo_session_state,
     format_doctor_summary_html,
     format_doctor_summary_text,
 )
@@ -49,7 +52,7 @@ def test_user_creation_and_authentication(store: SafeMixStore) -> None:
     assert user.display_name == "Sami Ahmed"
     assert user.preferred_language == "auto"
     assert user.ui_mode == "patient"
-    assert user.is_demo is False
+    assert not hasattr(user, "is_demo")
 
     fetched = store.get_user_by_id(user.id)
     assert fetched == user
@@ -101,11 +104,11 @@ def test_user_validation_and_duplicate_rejection(store: SafeMixStore) -> None:
 
 
 # ------------------------------------------------------------------
-# HMAC Session Tokens & Demo Rehydration
+# HMAC Session Tokens
 # ------------------------------------------------------------------
 
 
-def test_hmac_session_tokens_and_demo_rehydration(store: SafeMixStore) -> None:
+def test_hmac_session_tokens(store: SafeMixStore) -> None:
     user = store.create_user("token_user", "Token User", "SecurePass42")
     token = store.create_session_token(user, ttl_seconds=3600)
     verified = store.verify_session_token(token)
@@ -122,23 +125,8 @@ def test_hmac_session_tokens_and_demo_rehydration(store: SafeMixStore) -> None:
     expired_token = store.create_session_token(user, ttl_seconds=-5)
     assert store.verify_session_token(expired_token) is None
 
-    # Demo user token rehydrates without DB lookup
-    demo_user, demo_meds, demo_history = build_demo_session_state()
-    assert demo_user.id == -1
-    assert demo_user.username == "demo_patient"
-    assert demo_user.display_name == "Ahmed (Demo Patient)"
-    assert demo_user.is_demo is True
-    assert demo_meds == ["Warfarin", "Aspirin", "Metformin", "Atorvastatin"]
-    assert len(demo_history) == 2
-    assert all(isinstance(entry, HistoryEntry) for entry in demo_history)
-
-    demo_token = store.create_session_token(demo_user, ttl_seconds=3600)
-    rehydrated = store.verify_session_token(demo_token)
-    assert rehydrated is not None
-    assert rehydrated.is_demo is True
-    assert rehydrated.id == -1
-    assert rehydrated.username == "demo_patient"
-    assert store.get_user_by_id(-1) is None
+    # Demo helpers must no longer exist
+    assert not hasattr(SafeMixStore, "build_demo_session_state")
 
 
 # ------------------------------------------------------------------
@@ -209,6 +197,196 @@ def test_check_history_crud_ordering_and_deletion(store: SafeMixStore) -> None:
     assert store.delete_history_entry(user_a.id, second.id) is False
     remaining = store.list_history(user_a.id)
     assert [entry.id for entry in remaining] == [third.id, first.id]
+
+
+# ------------------------------------------------------------------
+# Persistent Website Chat Memory
+# ------------------------------------------------------------------
+
+
+def test_chat_messages_add_list_ordering_and_clear(store: SafeMixStore) -> None:
+    user_a = store.create_user("chat_user_a", "Chat A", "password123")
+    user_b = store.create_user("chat_user_b", "Chat B", "password123")
+
+    assert store.list_chat_messages(user_a.id) == []
+
+    m1 = store.add_chat_message(user_a.id, "user", "Can I take Warfarin with Aspirin?", "en")
+    m2 = store.add_chat_message(user_a.id, "assistant", "That is a Major bleeding risk.", "en")
+    m3 = store.add_chat_message(user_a.id, "user", "What about Panadol instead?", "ur")
+    m4 = store.add_chat_message(user_a.id, "assistant", "Acetaminophen is generally safer.", "ur")
+    other = store.add_chat_message(user_b.id, "user", "Isolated user message", "auto")
+
+    assert isinstance(m1, ChatMessageRecord)
+    assert m1.user_id == user_a.id
+    assert m1.role == "user"
+    assert m1.language == "en"
+
+    # Full list is chronological oldest -> newest
+    all_a = store.list_chat_messages(user_a.id, limit=30)
+    assert [m.id for m in all_a] == [m1.id, m2.id, m3.id, m4.id]
+
+    # Limit returns the latest N messages in chronological order (oldest -> newest)
+    latest_two = store.list_chat_messages(user_a.id, limit=2)
+    assert [m.id for m in latest_two] == [m3.id, m4.id]
+
+    # Isolation across users
+    assert [m.id for m in store.list_chat_messages(user_b.id)] == [other.id]
+
+    # Clear deletes only user_a's messages
+    store.clear_chat_messages(user_a.id)
+    assert store.list_chat_messages(user_a.id) == []
+    assert [m.id for m in store.list_chat_messages(user_b.id)] == [other.id]
+
+
+# ------------------------------------------------------------------
+# OAuth 2.0 + PKCE S256 & Personal Access Tokens
+# ------------------------------------------------------------------
+
+
+def _pkce_s256(verifier: str) -> str:
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+
+
+def test_oauth_pkce_full_flow_and_security_checks(store: SafeMixStore) -> None:
+    user = store.create_user("oauth_user", "OAuth User", "StrongPass99!")
+
+    # Reject empty redirect URIs
+    with pytest.raises(ValueError, match="redirect URI"):
+        store.register_oauth_client("Empty Redirects", [])
+    with pytest.raises(ValueError, match="redirect URI"):
+        store.register_oauth_client("Whitespace Redirects", ["   ", ""])
+
+    redirect_uri = "https://claude.ai/api/mcp/auth_callback"
+    client = store.register_oauth_client("Claude Desktop", [redirect_uri])
+    assert isinstance(client, OAuthClient)
+    assert client.client_id.startswith("safemix_cli_")
+    assert client.client_name == "Claude Desktop"
+    assert client.redirect_uris == [redirect_uri]
+    assert store.get_oauth_client(client.client_id) == client
+    assert store.get_oauth_client("safemix_cli_missing") is None
+
+    # Create PKCE authorization code
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    challenge = _pkce_s256(verifier)
+    code = store.create_oauth_code(
+        client_id=client.client_id,
+        user_id=user.id,
+        redirect_uri=redirect_uri,
+        code_challenge=challenge,
+        scope="read:profile write:medicines",
+        ttl_seconds=300,
+    )
+    assert isinstance(code, str) and len(code) >= 20
+
+    # Wrong verifier must fail (and NOT consume the code? Wait: verify error raised)
+    with pytest.raises(ValueError, match="PKCE"):
+        store.exchange_oauth_code(
+            code=code,
+            client_id=client.client_id,
+            redirect_uri=redirect_uri,
+            code_verifier="wrong-verifier-value-1234567890",
+        )
+
+    # Wrong client_id or redirect_uri must fail
+    with pytest.raises(ValueError, match="client_id"):
+        store.exchange_oauth_code(
+            code=code,
+            client_id="safemix_cli_wrong",
+            redirect_uri=redirect_uri,
+            code_verifier=verifier,
+        )
+    with pytest.raises(ValueError, match="redirect_uri"):
+        store.exchange_oauth_code(
+            code=code,
+            client_id=client.client_id,
+            redirect_uri="https://evil.example/cb",
+            code_verifier=verifier,
+        )
+
+    # Valid exchange succeeds and returns smx_ Bearer token
+    raw_token, authed_user, scope = store.exchange_oauth_code(
+        code=code,
+        client_id=client.client_id,
+        redirect_uri=redirect_uri,
+        code_verifier=verifier,
+    )
+    assert raw_token.startswith("smx_")
+    assert authed_user == user
+    assert scope == "read:profile write:medicines"
+
+    # Bearer token verifies cleanly
+    verified = store.verify_oauth_token(raw_token)
+    assert verified == (user, "read:profile write:medicines")
+    assert store.verify_oauth_token("smx_invalid_token") is None
+
+    # Replay of already-used code must fail
+    with pytest.raises(ValueError, match="already been used"):
+        store.exchange_oauth_code(
+            code=code,
+            client_id=client.client_id,
+            redirect_uri=redirect_uri,
+            code_verifier=verifier,
+        )
+
+    # Expired code must fail
+    expired_code = store.create_oauth_code(
+        client_id=client.client_id,
+        user_id=user.id,
+        redirect_uri=redirect_uri,
+        code_challenge=challenge,
+        ttl_seconds=-5,
+    )
+    with pytest.raises(ValueError, match="expired"):
+        store.exchange_oauth_code(
+            code=expired_code,
+            client_id=client.client_id,
+            redirect_uri=redirect_uri,
+            code_verifier=verifier,
+        )
+
+
+def test_personal_access_tokens_lifecycle(store: SafeMixStore) -> None:
+    user_a = store.create_user("pat_user_a", "PAT A", "password123")
+    user_b = store.create_user("pat_user_b", "PAT B", "password123")
+
+    raw_token, info = store.issue_personal_access_token(
+        user_id=user_a.id,
+        label="ChatGPT Connector",
+        scope="read:profile write:medicines",
+        ttl_days=30,
+    )
+    assert raw_token.startswith("smx_")
+    assert isinstance(info, OAuthTokenInfo)
+    assert info.user_id == user_a.id
+    assert info.label == "ChatGPT Connector"
+    assert info.scope == "read:profile write:medicines"
+    assert info.revoked is False
+
+    # Verify token returns (user, scope)
+    assert store.verify_oauth_token(raw_token) == (user_a, "read:profile write:medicines")
+
+    # List tokens for user_a vs user_b
+    tokens_a = store.list_oauth_tokens(user_a.id)
+    assert len(tokens_a) == 1
+    assert tokens_a[0] == info
+    assert store.list_oauth_tokens(user_b.id) == []
+
+    # User B cannot revoke User A's token
+    assert store.revoke_oauth_token(user_b.id, info.id) is False
+    assert store.verify_oauth_token(raw_token) == (user_a, "read:profile write:medicines")
+
+    # User A revokes token; verify returns None and second revoke returns False
+    assert store.revoke_oauth_token(user_a.id, info.id) is True
+    assert store.revoke_oauth_token(user_a.id, info.id) is False
+    assert store.verify_oauth_token(raw_token) is None
+
+    listed_after = store.list_oauth_tokens(user_a.id)
+    assert len(listed_after) == 1
+    assert listed_after[0].revoked is True
 
 
 # ------------------------------------------------------------------
