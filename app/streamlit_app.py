@@ -2519,46 +2519,48 @@ def _render_ai_connector_tab(
     )
     _render_ai_brand_cards()
 
-    # Step 1 — Connect Your Account (OAuth Sync)
-    st.markdown("#### Step 1 — Connect Your Account")
+    # Step 1 — Copy Connector URL & Connect via Browser OAuth
+    public_url = _read_secret("MCP_PUBLIC_URL")
+    connector_url = (
+        public_url
+        if public_url
+        else "https://edqnbuucdswebmhvpnbz.supabase.co/functions/v1/safemix-mcp"
+    )
+    st.markdown("#### Step 1 — Copy the SafeMix Connector URL")
+    st.code(connector_url, language="text")
+
+    st.markdown("#### Step 2 — Connect in Your AI App")
+    chosen_app = st.segmented_control(
+        "Choose AI App",
+        options=["Claude", "ChatGPT", "Gemini"],
+        default="Claude",
+        required=True,
+        key="ai_connector_app",
+        label_visibility="collapsed",
+    )
+
+    if chosen_app == "Claude":
+        st.markdown(
+            "1. Open **Claude** and go to **Settings → Connectors**.\n"
+            "2. Click **Add custom connector**, name it **`safemix`**, and paste the URL above.\n"
+            "3. Click **Connect** — a SafeMix browser window will open. Sign in and click **Approve**."
+        )
+    elif chosen_app == "ChatGPT":
+        st.markdown(
+            "1. Open **ChatGPT** and go to **Settings → Apps & Connectors**.\n"
+            "2. Click **Add connector**, name it **`safemix`**, and paste the URL above.\n"
+            "3. Click **Connect** — a SafeMix browser window will open. Sign in and click **Approve**."
+        )
+    else:
+        st.markdown(
+            "1. Open **Gemini** and go to **Extensions / MCP Connectors**.\n"
+            "2. Add a remote MCP server named **`safemix`** with the URL above.\n"
+            "3. Sign in and click **Approve** when the SafeMix authorization window opens."
+        )
+
+    st.divider()
+
     if user is not None:
-        c_lbl, c_btn = st.columns([2.2, 1.3], vertical_alignment="bottom")
-        with c_lbl:
-            key_label = st.text_input(
-                "App label",
-                value="My AI App",
-                placeholder="e.g., My Claude App",
-                key="connect_key_label",
-            )
-        with c_btn:
-            if st.button(
-                "Create Connect Key",
-                type="primary",
-                icon=":material/key:",
-                width="stretch",
-                key="create_connect_key_btn",
-            ):
-                raw_token, token_info = store.issue_personal_access_token(
-                    user.id,
-                    label=key_label.strip() or "My AI App",
-                )
-                st.session_state["new_connect_token"] = (raw_token, token_info.label)
-                st.toast(
-                    f"Connect Key created for {token_info.label}.",
-                    icon=":material/check_circle:",
-                )
-                st.rerun()
-
-        new_token_pair = st.session_state.get("new_connect_token")
-        if isinstance(new_token_pair, tuple) and len(new_token_pair) == 2:
-            raw_token, created_label = new_token_pair
-            st.success(f"New Connect Key ready for **{created_label}**:", icon=":material/key:")
-            st.code(str(raw_token), language="text")
-            st.caption(
-                "Copy this key now — it is shown only once and syncs your saved medicines, "
-                "history, and chat memory."
-            )
-
         active_tokens = [tok for tok in store.list_oauth_tokens(user.id) if not tok.revoked]
         if active_tokens:
             st.markdown("**Connected apps**")
@@ -2577,64 +2579,46 @@ def _render_ai_connector_tab(
                         store.revoke_oauth_token(user.id, tok.id)
                         st.toast(f"Disconnected {tok.label}.", icon=":material/check_circle:")
                         st.rerun()
-        else:
-            st.caption("No AI apps connected yet. Create a Connect Key above to sync your account.")
+
+        with st.expander("Manual Connect Key (optional)", expanded=False, icon=":material/key:"):
+            st.caption("Only needed for CLI tools or clients that do not support browser OAuth.")
+            c_lbl, c_btn = st.columns([2.2, 1.3], vertical_alignment="bottom")
+            with c_lbl:
+                key_label = st.text_input(
+                    "App label",
+                    value="My AI App",
+                    placeholder="e.g., My CLI Client",
+                    key="connect_key_label",
+                )
+            with c_btn:
+                if st.button(
+                    "Create Connect Key",
+                    type="primary",
+                    icon=":material/key:",
+                    width="stretch",
+                    key="create_connect_key_btn",
+                ):
+                    raw_token, token_info = store.issue_personal_access_token(
+                        user.id,
+                        label=key_label.strip() or "My AI App",
+                    )
+                    st.session_state["new_connect_token"] = (raw_token, token_info.label)
+                    st.toast(
+                        f"Connect Key created for {token_info.label}.",
+                        icon=":material/check_circle:",
+                    )
+                    st.rerun()
+
+            new_token_pair = st.session_state.get("new_connect_token")
+            if isinstance(new_token_pair, tuple) and len(new_token_pair) == 2:
+                raw_token, created_label = new_token_pair
+                st.success(f"New Connect Key ready for **{created_label}**:", icon=":material/key:")
+                st.code(str(raw_token), language="text")
+                st.caption("Copy this key now — it is shown only once.")
     else:
         st.info(
-            "Sign in to sync your saved medicines, check history, "
-            "and chat memory with Claude, ChatGPT, or Gemini.",
+            "You'll sign in with your SafeMix account inside the browser approval window.",
             icon=":material/person:",
-        )
-        if st.button(
-            "Sign in",
-            type="primary",
-            icon=":material/login:",
-            key="connector_signin_btn",
-        ):
-            st.switch_page(st.session_state["_pages"]["login"])
-
-    st.divider()
-
-    # Step 2 — Pick Your AI App
-    st.markdown("#### Step 2 — Pick Your AI App")
-    chosen_app = st.segmented_control(
-        "Choose AI App",
-        options=["Claude", "ChatGPT", "Gemini"],
-        default="Claude",
-        required=True,
-        key="ai_connector_app",
-        label_visibility="collapsed",
-    )
-
-    public_url = _read_secret("MCP_PUBLIC_URL")
-    connector_url = (
-        public_url
-        if public_url
-        else "https://edqnbuucdswebmhvpnbz.supabase.co/functions/v1/safemix-mcp"
-    )
-    st.caption("SafeMix Remote Connector URL")
-    st.code(connector_url, language="text")
-
-    if chosen_app == "Claude":
-        st.markdown(
-            "1. Open **Claude** and go to **Settings → Connectors**.\n"
-            "2. Click **Add custom connector** and paste the SafeMix Connector URL above.\n"
-            "3. Sign in with your SafeMix account (or paste your Connect Key) and ask: "
-            "*\"Check my saved SafeMix medicines for interactions.\"*"
-        )
-    elif chosen_app == "ChatGPT":
-        st.markdown(
-            "1. Open **ChatGPT** and go to **Settings → Apps & Connectors** (or **Custom Connectors**).\n"
-            "2. Click **Add connector** and paste the SafeMix Connector URL above.\n"
-            "3. Authorize your SafeMix account (or paste your Connect Key as a Bearer token) "
-            "and ask ChatGPT to check your medicines."
-        )
-    else:
-        st.markdown(
-            "1. Open **Gemini** (or your Gemini MCP-enabled workspace) and go to **Extensions / MCP Connectors**.\n"
-            "2. Add a new remote MCP server using the SafeMix Connector URL above.\n"
-            "3. Paste your SafeMix Connect Key in the Authorization Bearer field and ask Gemini "
-            "to screen your prescription."
         )
 
     # Doctor / Viva Mode Extra Section
