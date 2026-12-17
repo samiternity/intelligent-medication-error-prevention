@@ -65,6 +65,23 @@ BRAND_TO_GENERIC_ALIASES: dict[str, str] = {
     "aleve": "naproxen",
     "tylenol": "acetaminophen",
     "panadol": "acetaminophen",
+    "calpol": "acetaminophen",
+    "disprin": "aspirin",
+    "loprin": "aspirin",
+    "ascard": "aspirin",
+    "risek": "omeprazole",
+    "neodipar": "metformin",
+    "lipiget": "atorvastatin",
+    "atorva": "atorvastatin",
+    "sofvasc": "amlodipine",
+    "amoxil": "amoxicillin",
+    "brufen": "ibuprofen",
+    "concor": "bisoprolol",
+    "lowplat": "clopidogrel",
+    "thyroxine": "levothyroxine",
+    "eltroxin": "levothyroxine",
+    "calcee": "calcium carbonate",
+    "cac-1000": "calcium carbonate",
     "coumadin": "warfarin",
     "jantoven": "warfarin",
     "viagra": "sildenafil",
@@ -149,6 +166,114 @@ def resolve_brand_alias(name: str) -> str:
     """Resolve a clinical brand name to its canonical lowercase generic name if known."""
     cleaned = name.strip()
     return BRAND_TO_GENERIC_ALIASES.get(cleaned.lower(), cleaned)
+
+
+def resolve_free_text_drugs(
+    raw_names: list[str] | str,
+    available_drugs: list[str] | tuple[str, ...],
+    *,
+    fuzzy_cutoff: int = 84,
+) -> tuple[list[str], list[str]]:
+    """Resolve free-text drug names (or a sentence) into canonical catalog drug names.
+
+    Matching order:
+      1. Exact case-insensitive match against available catalog drugs.
+      2. Brand alias lookup (``BRAND_TO_GENERIC_ALIASES``) and INN/USAN alias lookup.
+      3. Fuzzy match via RapidFuzz (when individual candidate names are passed).
+
+    Returns:
+      ``(matched_canonical_drugs, unmatched_raw_names)`` preserving deterministic order.
+    """
+    import re
+
+    from rapidfuzz import fuzz, process
+
+    canon_by_lower: dict[str, str] = {d.strip().lower(): d for d in available_drugs if d and d.strip()}
+    if not canon_by_lower:
+        return [], list(raw_names) if isinstance(raw_names, list) else []
+
+    def _lookup_single(candidate: str) -> str | None:
+        cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)\b", "", candidate, flags=re.I)
+        cleaned = re.sub(r"[^a-zA-Z0-9\-\s]", " ", cleaned)
+        cleaned = " ".join(cleaned.split()).strip()
+        if not cleaned or len(cleaned) < 3:
+            return None
+        low = cleaned.lower()
+        if low in canon_by_lower:
+            return canon_by_lower[low]
+        brand_hit = BRAND_TO_GENERIC_ALIASES.get(low)
+        if brand_hit and brand_hit in canon_by_lower:
+            return canon_by_lower[brand_hit]
+        for inn_alt in _INN_USAN_ALIASES.get(low, ()):
+            if inn_alt in canon_by_lower:
+                return canon_by_lower[inn_alt]
+        return None
+
+    matched: list[str] = []
+    seen_lower: set[str] = set()
+    unmatched: list[str] = []
+
+    if isinstance(raw_names, str):
+        text_low = " ".join(re.sub(r"[^a-zA-Z0-9\-\s]", " ", raw_names.lower()).split())
+        if not text_low:
+            return [], []
+        # Match multi-word and single-word catalog drugs + brand aliases + INN aliases using word boundaries.
+        vocab: dict[str, str] = {}
+        for low_name, canon in canon_by_lower.items():
+            if len(low_name) >= 4:
+                vocab[low_name] = canon
+        for brand, generic in BRAND_TO_GENERIC_ALIASES.items():
+            if generic in canon_by_lower and brand not in vocab:
+                vocab[brand] = canon_by_lower[generic]
+        for inn_src, inn_targets in _INN_USAN_ALIASES.items():
+            if inn_src in vocab:
+                continue
+            for tgt in inn_targets:
+                if tgt in canon_by_lower:
+                    vocab[inn_src] = canon_by_lower[tgt]
+                    break
+        # Check longest keys first so "calcium carbonate" matches before shorter tokens.
+        found_positions: list[tuple[int, str]] = []
+        for term in sorted(vocab.keys(), key=len, reverse=True):
+            m = re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_low)
+            if m:
+                found_positions.append((m.start(), vocab[term]))
+        for _, canon in sorted(found_positions, key=lambda x: x[0]):
+            key = canon.lower()
+            if key not in seen_lower:
+                seen_lower.add(key)
+                matched.append(canon)
+        return matched, []
+
+    choices = list(canon_by_lower.keys()) + [
+        b for b, g in BRAND_TO_GENERIC_ALIASES.items() if g in canon_by_lower
+    ]
+    for raw in raw_names:
+        if not raw or not str(raw).strip():
+            continue
+        raw_str = str(raw).strip()
+        hit = _lookup_single(raw_str)
+        if hit is None:
+            # Strip dosage suffixes and try fuzzy lookup
+            cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)\b", "", raw_str, flags=re.I)
+            cleaned = " ".join(re.sub(r"[^a-zA-Z0-9\-\s]", " ", cleaned).split()).strip().lower()
+            if len(cleaned) >= 4:
+                best = process.extractOne(cleaned, choices, scorer=fuzz.WRatio, score_cutoff=fuzzy_cutoff)
+                if best is not None:
+                    best_key = best[0]
+                    if best_key in canon_by_lower:
+                        hit = canon_by_lower[best_key]
+                    elif best_key in BRAND_TO_GENERIC_ALIASES:
+                        hit = canon_by_lower.get(BRAND_TO_GENERIC_ALIASES[best_key])
+        if hit is not None:
+            key = hit.lower()
+            if key not in seen_lower:
+                seen_lower.add(key)
+                matched.append(hit)
+        else:
+            unmatched.append(raw_str)
+
+    return matched, unmatched
 
 
 # Canonical ionic SMILES overrides for inorganic salts/electrolytes that were previously
@@ -389,6 +514,14 @@ BUILTIN_CLINICAL_DRUGS: dict[str, dict[str, Any]] = {
     "Furosemide": {
         "smiles": "NS(=O)(=O)c1cc(C(=O)O)c(NCc2ccco2)cc1Cl",
         "atc_codes": ["C03CA01"],
+    },
+    "Rifampicin": {
+        "smiles": (
+            "CO[C@H]1/C=C/O[C@@]2(C)Oc3c(C)c(O)c4c(O)c(c(/C=N/N5CCN(C)CC5)"
+            "c(O)c4c3C2=O)NC(=O)/C(C)=C/C=C/[C@H](C)[C@H](O)[C@@H](C)"
+            "[C@@H](O)[C@@H](C)[C@H](OC(C)=O)[C@@H]1C"
+        ),
+        "atc_codes": ["J04AB02"],
     },
 }
 

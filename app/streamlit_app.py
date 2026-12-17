@@ -1,11 +1,13 @@
-"""Ultra-clean clinical decision-support web application for IMEP (Variation A+)."""
+"""SafeMix v5: Patient-first clinical medication safety web application."""
 
 from __future__ import annotations
 
 import html
 import json
 import math
+import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src import mcp_server  # noqa: E402
+from src.assistant import (  # noqa: E402
+    AssistantTurnResult,
+    PrescriptionScanResult,
+    SafeMixAssistant,
+    build_default_providers,
+    contains_urdu_script,
+)
 from src.catalog import GENERIC_TO_BRANDS  # noqa: E402
 from src.explainability import render_highlighted_svg  # noqa: E402
 from src.guardrails import format_tall_man  # noqa: E402
@@ -31,7 +41,23 @@ from src.inference import (  # noqa: E402
     PairAnalysis,
     RegimenScreeningResult,
 )
+from src.mcp_server import (  # noqa: E402
+    MCP_TOOL_CATALOG,
+    explain_drug_pair_chemistry,
+    get_mcp_client_config_json,
+    recommend_safer_swaps,
+    resolve_medicine_name,
+    screen_prescription,
+)
 from src.recommender import AlternativeRecommendation  # noqa: E402
+from src.storage import (  # noqa: E402
+    HistoryEntry,
+    SafeMixStore,
+    UserProfile,
+    build_demo_session_state,
+    format_doctor_summary_html,
+    format_doctor_summary_text,
+)
 
 ARTIFACTS_DIR = REPO_ROOT / "artifacts"
 
@@ -56,10 +82,9 @@ MODEL_DISPLAY_LABELS: dict[str, str] = {
 
 DISCLAIMER_TEXT = (
     "Academic Research Prototype Only — Not a Certified Medical Device. "
-    "Outputs are for ML evaluation and demonstration; do not use for clinical prescribing."
+    "Always consult a licensed doctor or pharmacist before stopping or changing any medicine."
 )
 
-# 4 concise 1-line viva demo chips mapped to canonical CLINICAL_PRESETS keys
 SCENARIO_CHIPS: dict[str, str] = {
     "Warfarin + Aspirin": "Warfarin + Aspirin (Major Bleeding DDI)",
     "Sildenafil + Nitroglycerin": "Sildenafil + Nitroglycerin (Severe Hypotension DDI)",
@@ -67,11 +92,74 @@ SCENARIO_CHIPS: dict[str, str] = {
     "Hydralazine + Hydroxyzine": "Hydralazine + Hydroxyzine (ISMP LASA Name-Confusion)",
 }
 
+PATIENT_TABS: list[str] = ["Check Medicines", "Ask Assistant", "My History"]
+CLINICIAN_TABS: list[str] = [
+    "Check Medicines",
+    "Ask Assistant",
+    "My History",
+    "Benchmarks",
+    "MCP Server",
+]
 
-@st.cache_resource(show_spinner="Loading IMEP clinical catalog and models...")
+LANGUAGE_OPTIONS: dict[str, str] = {
+    "Auto": "auto",
+    "English": "en",
+    "اردو": "ur",
+    "Roman Urdu": "roman_ur",
+}
+
+HISTORY_SOURCE_LABELS: dict[str, str] = {
+    "manual": "Manual",
+    "prescription_photo": "Photo Scan",
+    "chatbot": "Assistant",
+    "assistant": "Assistant",
+}
+
+_SEVERITY_RANK: dict[str, int] = {"Major": 3, "Moderate": 2, "Minor": 1, "None": 0}
+
+
+def _read_secret(key: str) -> str:
+    """Safely read a configuration secret from st.secrets or os.environ."""
+    try:
+        if key in st.secrets:
+            val = st.secrets[key]
+            if val is not None:
+                return str(val).strip()
+    except Exception:
+        pass
+    return os.environ.get(key, "").strip()
+
+
+@st.cache_resource(show_spinner="Loading SafeMix clinical catalog and models...")
 def load_engine() -> IMEPInferenceEngine:
     """Initialize and cache the CPU inference engine across Streamlit interactions."""
     return IMEPInferenceEngine(artifacts_dir=ARTIFACTS_DIR)
+
+
+@st.cache_resource(show_spinner=False)
+def load_store() -> SafeMixStore:
+    """Initialize and cache the dual-backend user & history store."""
+    database_url = _read_secret("DATABASE_URL") or None
+    session_secret = _read_secret("SESSION_SECRET") or None
+    return SafeMixStore(database_url=database_url, session_secret=session_secret)
+
+
+@st.cache_resource(show_spinner=False)
+def load_assistant() -> SafeMixAssistant:
+    """Initialize and cache the grounded multilingual assistant with configured providers."""
+    secret_keys = (
+        "GROQ_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_MODEL",
+        "OPENAI_VISION_MODEL",
+    )
+    creds = {k: _read_secret(k) for k in secret_keys if _read_secret(k)}
+    return SafeMixAssistant(
+        engine=load_engine(),
+        providers=build_default_providers(creds),
+    )
 
 
 @st.cache_data(ttl=60)
@@ -240,6 +328,180 @@ def _build_network_risk_figure(result: RegimenScreeningResult) -> go.Figure:
     return _apply_plotly_theme(fig)
 
 
+# ---------------------------------------------------------------------------
+# Auth, Demo State & History Helpers
+# ---------------------------------------------------------------------------
+
+
+def _ensure_demo_state_initialized() -> None:
+    """Initialize isolated demo cabinet and history in session_state if missing."""
+    if "demo_saved_medicines" not in st.session_state or "demo_history" not in st.session_state:
+        _, demo_saved, demo_hist = build_demo_session_state()
+        st.session_state["demo_saved_medicines"] = list(demo_saved)
+        st.session_state["demo_history"] = list(demo_hist)
+
+
+def _login_user(store: SafeMixStore, user: UserProfile) -> None:
+    """Persist authenticated user in session_state and signed URL query param."""
+    st.session_state["auth_user"] = user
+    st.session_state["last_saved_regimen_sig"] = None
+    if user.is_demo:
+        _, demo_saved, demo_hist = build_demo_session_state()
+        st.session_state["demo_saved_medicines"] = list(demo_saved)
+        st.session_state["demo_history"] = list(demo_hist)
+    st.query_params["s"] = store.create_session_token(user)
+
+
+def _logout_user() -> None:
+    """Sign out cleanly and clear session query param so reload never rehydrates."""
+    st.session_state["auth_user"] = None
+    st.session_state.pop("demo_saved_medicines", None)
+    st.session_state.pop("demo_history", None)
+    st.session_state["last_saved_regimen_sig"] = None
+    st.query_params.pop("s", None)
+
+
+def _rehydrate_session(store: SafeMixStore) -> UserProfile | None:
+    """Restore authenticated user from HMAC session token on browser/theme reload."""
+    user = st.session_state.get("auth_user")
+    if isinstance(user, UserProfile):
+        if user.is_demo:
+            _ensure_demo_state_initialized()
+        return user
+
+    token = st.query_params.get("s")
+    if token:
+        verified = store.verify_session_token(str(token))
+        if verified is not None:
+            st.session_state["auth_user"] = verified
+            if verified.is_demo:
+                _ensure_demo_state_initialized()
+            return verified
+        st.query_params.pop("s", None)
+
+    st.session_state["auth_user"] = None
+    return None
+
+
+def _get_saved_medicines(store: SafeMixStore, user: UserProfile) -> list[str]:
+    """Return saved medicine cabinet for a real or isolated demo user."""
+    if user.is_demo:
+        _ensure_demo_state_initialized()
+        return list(st.session_state.get("demo_saved_medicines", []))
+    return store.get_saved_medicines(user.id)
+
+
+def _set_saved_medicines(store: SafeMixStore, user: UserProfile, drugs: list[str]) -> list[str]:
+    """Update saved medicine cabinet for a real or isolated demo user."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for drug in drugs:
+        name = drug.strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            cleaned.append(name)
+    if user.is_demo:
+        st.session_state["demo_saved_medicines"] = cleaned
+        return cleaned
+    return store.set_saved_medicines(user.id, cleaned)
+
+
+def _get_history_entries(store: SafeMixStore, user: UserProfile) -> list[HistoryEntry]:
+    """Return past check history entries for a real or isolated demo user."""
+    if user.is_demo:
+        _ensure_demo_state_initialized()
+        return list(st.session_state.get("demo_history", []))
+    return store.list_history(user.id, limit=30)
+
+
+def _delete_history_entry(store: SafeMixStore, user: UserProfile, entry_id: int) -> None:
+    """Delete a single history entry for a real or isolated demo user."""
+    if user.is_demo:
+        _ensure_demo_state_initialized()
+        st.session_state["demo_history"] = [
+            e for e in st.session_state.get("demo_history", []) if e.id != entry_id
+        ]
+        return
+    store.delete_history_entry(user.id, entry_id)
+
+
+def _summarize_result_for_history(result: RegimenScreeningResult) -> tuple[float, str, str]:
+    """Compute max_risk, top_severity, and a concise 1-line summary for check_history."""
+    pairs = list(result.pair_analyses)
+    if not pairs:
+        return 0.0, "None", "No drug pairs evaluated."
+
+    max_risk = max(float(p.risk_index) for p in pairs)
+    top_pair = max(
+        pairs,
+        key=lambda p: (_SEVERITY_RANK.get(p.severity_label, 0), p.risk_index),
+    )
+    top_severity = top_pair.severity_label
+
+    if top_severity == "Major" or top_pair.known_ddinter_severity == "Major":
+        summary = f"Major interaction flagged between {top_pair.drug_a} and {top_pair.drug_b}."
+    elif result.guardrails.stacking_alerts:
+        alert = result.guardrails.stacking_alerts[0]
+        summary = f"{alert.title} flagged for {' + '.join(alert.drugs)}."
+    elif result.guardrails.atc_duplicates:
+        dup = result.guardrails.atc_duplicates[0]
+        summary = f"Duplicate therapy flagged: {dup.drug_a} + {dup.drug_b} ({dup.shared_code})."
+    elif result.guardrails.lasa_alerts:
+        lasa = result.guardrails.lasa_alerts[0]
+        summary = f"Look-alike sound-alike alert: {lasa.drug_a} / {lasa.drug_b}."
+    elif top_severity == "Moderate" or max_risk >= 0.35:
+        summary = f"Moderate interaction flagged between {top_pair.drug_a} and {top_pair.drug_b}."
+    else:
+        summary = f"No known major conflicts across {len(result.drugs)} medicines."
+    return max_risk, top_severity, summary
+
+
+def _record_history_if_new(
+    store: SafeMixStore,
+    user: UserProfile | None,
+    result: RegimenScreeningResult,
+    source: str = "manual",
+) -> None:
+    """Persist screening history only when the (user_id, sorted drugs) signature changes."""
+    if user is None or len(result.drugs) < 2:
+        return
+    sig = (user.id, tuple(sorted(result.drugs)))
+    if st.session_state.get("last_saved_regimen_sig") == sig:
+        return
+
+    max_risk, top_severity, summary_text = _summarize_result_for_history(result)
+    if user.is_demo:
+        _ensure_demo_state_initialized()
+        current_hist: list[HistoryEntry] = list(st.session_state.get("demo_history", []))
+        min_id = min((e.id for e in current_hist), default=-100)
+        new_entry = HistoryEntry(
+            id=min_id - 1,
+            user_id=user.id,
+            drugs=list(result.drugs),
+            max_risk=max_risk,
+            top_severity=top_severity,
+            summary_text=summary_text,
+            source=source,
+            created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        )
+        st.session_state["demo_history"] = [new_entry, *current_hist][:30]
+    else:
+        store.add_history_entry(
+            user_id=user.id,
+            drugs=list(result.drugs),
+            max_risk=max_risk,
+            top_severity=top_severity,
+            summary_text=summary_text,
+            source=source,
+        )
+    st.session_state["last_saved_regimen_sig"] = sig
+
+
+# ---------------------------------------------------------------------------
+# Widget Callbacks & Formatters
+# ---------------------------------------------------------------------------
+
+
 def _apply_swap(target_drug: str, rec: AlternativeRecommendation) -> None:
     """Replace target_drug with rec.candidate_drug via button on_click callback."""
     prev_drugs = list(st.session_state.get("selected_drugs", []))
@@ -288,8 +550,241 @@ def _format_confidence_caption(pair: PairAnalysis) -> str:
     return f"Confidence: Cold (S2 · nearest similarity {pair.min_train_tanimoto:.2f} — verify manually)"
 
 
-def _render_verdict_panel(result: RegimenScreeningResult) -> None:
-    """Render the single focused verdict panel with highest-priority finding and primary swap action."""
+def _sync_scenario_pill() -> None:
+    """Sync the scenario pill selection with the current medication list."""
+    current_set = {d.lower() for d in st.session_state.get("selected_drugs", [])}
+    matched: str | None = None
+    for chip_label, preset_key in SCENARIO_CHIPS.items():
+        if {d.lower() for d in CLINICAL_PRESETS[preset_key]["drugs"]} == current_set:
+            matched = chip_label
+            break
+    st.session_state["active_scenario"] = matched
+
+
+def _on_scenario_change() -> None:
+    """Sync the regimen multiselect and clear swap banner when a scenario chip is clicked."""
+    chosen = st.session_state.get("active_scenario")
+    st.session_state["last_swap"] = None
+    if chosen in SCENARIO_CHIPS:
+        preset_key = SCENARIO_CHIPS[chosen]
+        st.session_state["selected_drugs"] = list(CLINICAL_PRESETS[preset_key]["drugs"])
+
+
+def _on_regimen_change() -> None:
+    """Clear swap banner and sync scenario chip when the user edits the medication list."""
+    st.session_state["last_swap"] = None
+    _sync_scenario_pill()
+
+
+def _on_theme_change() -> None:
+    """Persist the selected theme mode in query parameters for native Streamlit sync."""
+    mode = st.session_state.get("ui_theme_mode", "System")
+    if mode == "Light":
+        st.query_params["theme"] = "light"
+    else:
+        st.query_params.pop("theme", None)
+
+
+def _rank_safe_swaps(result: RegimenScreeningResult) -> list[tuple[str, AlternativeRecommendation]]:
+    """Return strictly-safer intra-class swap recommendations ranked deterministically."""
+    has_warfarin = any(d.lower() == "warfarin" for d in result.drugs)
+    ranked_swaps: list[tuple[str, AlternativeRecommendation]] = [
+        (target, rec)
+        for target, recs in result.recommendations.items()
+        for rec in recs
+        if not rec.introduces_major_ddi
+        and not rec.introduces_atc_duplicate
+        and rec.delta_max_risk >= 0.05
+    ]
+    ranked_swaps.sort(
+        key=lambda item: (
+            item[1].introduces_major_ddi,
+            item[1].introduces_atc_duplicate,
+            0 if (has_warfarin and item[1].candidate_drug.lower() == "acetaminophen") else 1,
+            item[1].therapeutic_priority_rank,
+            -round(item[1].delta_max_risk, 2),
+            round(item[1].new_regimen_max_risk, 4),
+            item[1].candidate_drug.lower(),
+        )
+    )
+    return ranked_swaps
+
+
+def _pair_is_chemically_explainable(pair: PairAnalysis) -> bool:
+    """Return True if a pair has meaningful 2D chemical attribution highlights to display."""
+    is_low_or_none = (
+        pair.severity_label in ("None", "Low")
+        or pair.ood_low_confidence
+        or (pair.known_ddinter_severity is None and pair.risk_index < 0.15)
+    )
+    if is_low_or_none:
+        return False
+    if pair.confidence_tier.startswith("Clinical Rule") and pair.ddi_prob < 0.30:
+        return False
+    return True
+
+
+def _render_simple_chemical_picture(
+    engine: IMEPInferenceEngine,
+    drug_a: str,
+    drug_b: str,
+    key_prefix: str = "patient",
+) -> None:
+    """Render frameless 2D RDKit highlighted structures with a 1-sentence plain explanation."""
+    try:
+        explanation = engine.explain_pair(drug_a, drug_b, method="shap")
+    except ValueError:
+        st.caption("Chemical picture is unavailable for this medicine pair.")
+        return
+
+    st.caption(
+        "Highlighted red and orange parts show the chemical groups that can react together."
+    )
+    c1, c2 = st.columns(2, gap="medium")
+    for col, sub_attr in ((c1, explanation.drug_a), (c2, explanation.drug_b)):
+        with col:
+            st.markdown(f"**{sub_attr.drug_name}**")
+            st.image(
+                _clean_svg(sub_attr.svg),
+                width="stretch",
+                alt=(
+                    f"2D chemical structure of {sub_attr.drug_name} with highlighted "
+                    f"interaction pattern ({key_prefix})"
+                ),
+            )
+
+
+def _render_patient_verdict_panel(
+    engine: IMEPInferenceEngine,
+    result: RegimenScreeningResult,
+) -> None:
+    """Render a plain-English traffic-light verdict panel designed for elderly patients."""
+    major_pairs = [
+        p
+        for p in result.pair_analyses
+        if p.severity_label == "Major" or p.known_ddinter_severity == "Major"
+    ]
+    top_pair = max(result.pair_analyses, key=lambda p: p.risk_index)
+    high_stacking = [a for a in result.guardrails.stacking_alerts if a.severity in ("Major", "High")]
+
+    flagged_pair: PairAnalysis | None = None
+    is_flagged = False
+
+    with st.container(border=True):
+        if major_pairs:
+            top = max(major_pairs, key=lambda p: p.risk_index)
+            flagged_pair = top
+            is_flagged = True
+            st.badge("Danger — Do Not Take Together", color="red", icon=":material/dangerous:")
+            st.markdown(
+                f"**{top.drug_a} + {top.drug_b}** can cause a serious reaction if taken together."
+            )
+            if top.clinical_mechanism:
+                st.caption(top.clinical_mechanism)
+            if len(major_pairs) > 1:
+                st.caption(
+                    f"{len(major_pairs)} serious medicine conflicts were found in this list."
+                )
+        elif high_stacking:
+            alert = high_stacking[0]
+            is_flagged = True
+            st.badge("Danger — Do Not Take Together", color="red", icon=":material/dangerous:")
+            st.markdown(f"**{' + '.join(alert.drugs)}** — {alert.title}.")
+            st.caption(alert.mechanism)
+        elif result.guardrails.atc_duplicates:
+            dup = result.guardrails.atc_duplicates[0]
+            is_flagged = True
+            st.badge("Caution — Ask Your Doctor", color="orange", icon=":material/warning:")
+            st.markdown(
+                f"**{dup.drug_a} + {dup.drug_b}** belong to the same medicine group "
+                f"({dup.class_description}). Taking both may double your dose."
+            )
+        elif result.guardrails.lasa_alerts:
+            lasa = result.guardrails.lasa_alerts[0]
+            is_flagged = True
+            st.badge("Caution — Ask Your Doctor", color="orange", icon=":material/warning:")
+            st.markdown(
+                f"**{format_tall_man(lasa.drug_a)}** and **{format_tall_man(lasa.drug_b)}** "
+                "have very similar names. Double-check the labels so you do not mix them up."
+            )
+        elif result.guardrails.stacking_alerts:
+            alert = result.guardrails.stacking_alerts[0]
+            is_flagged = True
+            st.badge("Caution — Ask Your Doctor", color="orange", icon=":material/warning:")
+            st.markdown(f"**{' + '.join(alert.drugs)}** — {alert.mechanism}")
+        elif (
+            top_pair.severity_label == "Moderate"
+            or top_pair.known_ddinter_severity == "Moderate"
+            or top_pair.risk_index >= 0.35
+        ):
+            flagged_pair = top_pair
+            is_flagged = True
+            st.badge("Caution — Ask Your Doctor", color="orange", icon=":material/warning:")
+            st.markdown(
+                f"**{top_pair.drug_a} + {top_pair.drug_b}** may interact. "
+                "Ask your doctor or pharmacist before taking them together."
+            )
+            if top_pair.clinical_mechanism:
+                st.caption(top_pair.clinical_mechanism)
+        elif top_pair.ood_low_confidence:
+            st.badge("Caution — Ask Your Doctor", color="orange", icon=":material/warning:")
+            st.markdown(
+                f"SafeMix has limited records for **{top_pair.drug_a} + {top_pair.drug_b}**. "
+                "Please confirm this combination with your pharmacist."
+            )
+        else:
+            st.badge("No Known Conflict", color="green", icon=":material/check_circle:")
+            st.markdown(
+                f"No known conflicts were found among your {len(result.drugs)} medicines. "
+                "Always follow your doctor's directions."
+            )
+
+        ranked_swaps = _rank_safe_swaps(result)
+        if ranked_swaps:
+            top_target, top_rec = ranked_swaps[0]
+            st.markdown(
+                f"Safer option to discuss with your doctor: replace **{top_target}** "
+                f"with **{top_rec.candidate_drug}**."
+            )
+            if top_rec.clinical_note:
+                st.caption(top_rec.clinical_note)
+
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if ranked_swaps:
+                top_target, top_rec = ranked_swaps[0]
+                st.button(
+                    f"Try Safer Option: {top_rec.candidate_drug}",
+                    type="primary",
+                    icon=":material/swap_horiz:",
+                    key="patient_primary_swap_btn",
+                    on_click=_apply_swap,
+                    args=(top_target, top_rec),
+                )
+            if st.button(
+                "Ask Assistant in Urdu / English",
+                icon=":material/chat:",
+                key="patient_ask_assistant_btn",
+            ):
+                st.session_state["_pending_tab"] = "Ask Assistant"
+                st.rerun()
+
+    # Keep chemical expander outside the bordered container (no nested borders)
+    if is_flagged and flagged_pair is not None and _pair_is_chemically_explainable(flagged_pair):
+        with st.expander(
+            "See Chemical Picture (Why SafeMix flagged this)",
+            expanded=False,
+            icon=":material/science:",
+        ):
+            _render_simple_chemical_picture(
+                engine,
+                flagged_pair.drug_a,
+                flagged_pair.drug_b,
+                key_prefix="patient_verdict",
+            )
+
+
+def _render_doctor_verdict_panel(result: RegimenScreeningResult) -> None:
+    """Render the full clinical verdict panel with calibrated ML metrics and guardrails."""
     major_pairs = [
         p
         for p in result.pair_analyses
@@ -374,7 +869,6 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                 "and no duplicate-therapy or name-confusion conflicts."
             )
 
-        # Secondary guardrail alerts concisely as 1-line captions inside the same panel
         secondary_notes: list[str] = []
         stack_start = 1 if primary_kind == "stacking" else 0
         for alert in result.guardrails.stacking_alerts[stack_start:]:
@@ -400,7 +894,6 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
         for note in secondary_notes:
             st.caption(note)
 
-        # Single concise OOD / regime trust caption for the top pair
         st.caption(_format_confidence_caption(top_pair))
         if top_pair.confidence_tier.startswith("Clinical Rule") and top_pair.ddi_prob < 0.30:
             st.caption(
@@ -408,31 +901,8 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
                 f"(ML prob {top_pair.ddi_prob * 100:.0f}% — electrolyte/transporter/PD risk is not captured by 2D graph alone)."
             )
 
-        # One Primary Action: Swap to <Top Candidate> (strictly safer swaps only)
-        has_warfarin = any(d.lower() == "warfarin" for d in result.drugs)
-        ranked_swaps: list[tuple[str, AlternativeRecommendation]] = [
-            (target, rec)
-            for target, recs in result.recommendations.items()
-            for rec in recs
-            if not rec.introduces_major_ddi
-            and not rec.introduces_atc_duplicate
-            and rec.delta_max_risk >= 0.05
-        ]
+        ranked_swaps = _rank_safe_swaps(result)
         if ranked_swaps:
-            ranked_swaps.sort(
-                key=lambda item: (
-                    item[1].introduces_major_ddi,
-                    item[1].introduces_atc_duplicate,
-                    # Prefer non-NSAID Acetaminophen over COX-2 NSAIDs when Warfarin is co-prescribed
-                    0
-                    if (has_warfarin and item[1].candidate_drug.lower() == "acetaminophen")
-                    else 1,
-                    item[1].therapeutic_priority_rank,
-                    -round(item[1].delta_max_risk, 2),
-                    round(item[1].new_regimen_max_risk, 4),
-                    item[1].candidate_drug.lower(),
-                )
-            )
             top_target, top_rec = ranked_swaps[0]
             st.markdown(
                 f"Recommended: replace **{top_target}** with **{top_rec.candidate_drug}** "
@@ -474,7 +944,7 @@ def _render_verdict_panel(result: RegimenScreeningResult) -> None:
 
 
 def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -> None:
-    """Render frameless side-by-side RDKit 2D molecules with SHAP/GATv2 switcher."""
+    """Render side-by-side RDKit 2D molecules with SHAP/GATv2 switcher."""
     is_low_or_none = (
         pair.severity_label in ("None", "Low")
         or pair.ood_low_confidence
@@ -533,12 +1003,168 @@ def _render_molecules_section(engine: IMEPInferenceEngine, pair: PairAnalysis) -
                 st.caption(f"Canonical SMILES: `{sub_attr.canonical_smiles}`")
 
 
-def _render_screening_view(
+# ---------------------------------------------------------------------------
+# Tab 1: Check Medicines
+# ---------------------------------------------------------------------------
+
+
+def _render_prescription_scanner(assistant: SafeMixAssistant) -> None:
+    """Render in-memory prescription photo upload/camera OCR expander."""
+    with st.expander("Scan a prescription photo", expanded=False, icon=":material/photo_camera:"):
+        capture_mode = st.radio(
+            "Photo source",
+            options=["Upload Photo", "Take Photo"],
+            horizontal=True,
+            key="rx_capture_mode",
+            label_visibility="collapsed",
+        )
+        st.caption("Photos are analyzed in memory and never stored.")
+
+        img_file: Any = None
+        if capture_mode == "Take Photo":
+            img_file = st.camera_input(
+                "Take a photo of your prescription or medicine strip",
+                key="rx_camera_input",
+            )
+        else:
+            img_file = st.file_uploader(
+                "Upload prescription or medicine photo",
+                type=["png", "jpg", "jpeg", "webp"],
+                key="rx_file_uploader",
+            )
+
+        if img_file is not None:
+            if st.button(
+                "Read medicines from photo",
+                type="primary",
+                icon=":material/photo_camera:",
+                key="rx_scan_btn",
+            ):
+                with st.spinner("Reading medicine names from photo..."):
+                    scan: PrescriptionScanResult = assistant.extract_medicines_from_image(
+                        img_file.getvalue()
+                    )
+                st.session_state["last_scan_result"] = scan
+
+        last_scan: PrescriptionScanResult | None = st.session_state.get("last_scan_result")
+        if last_scan is not None:
+            if last_scan.matched_drugs:
+                st.success(
+                    f"Recognized {len(last_scan.matched_drugs)} medicine(s): "
+                    f"{', '.join(last_scan.matched_drugs)}",
+                    icon=":material/check_circle:",
+                )
+                if len(last_scan.matched_drugs) > 5:
+                    chosen_scan_drugs = st.multiselect(
+                        "Select up to 5 medicines to check",
+                        options=last_scan.matched_drugs,
+                        default=last_scan.matched_drugs[:5],
+                        max_selections=5,
+                        key="rx_scan_select_5",
+                    )
+                else:
+                    chosen_scan_drugs = list(last_scan.matched_drugs)
+
+                if st.button(
+                    "Check these medicines",
+                    type="primary",
+                    icon=":material/medication:",
+                    key="rx_apply_scan_btn",
+                    disabled=len(chosen_scan_drugs) < 1,
+                ):
+                    st.session_state["_pending_drugs"] = list(chosen_scan_drugs[:5])
+                    st.session_state["pending_history_source"] = "prescription_photo"
+                    st.rerun()
+            else:
+                st.warning(
+                    last_scan.notes
+                    or "No recognized medicines found in the photo. Try a clearer photo or type names above.",
+                    icon=":material/warning:",
+                )
+            if last_scan.unmatched_names:
+                st.caption(
+                    f"Unrecognized text from photo: {', '.join(last_scan.unmatched_names)}"
+                )
+
+
+def _render_clinician_model_controls(engine: IMEPInferenceEngine) -> None:
+    """Render inference model selector and custom SMILES registration for Doctor/Viva mode."""
+    with st.expander("Model & custom SMILES settings", expanded=False, icon=":material/tune:"):
+        st.selectbox(
+            "Inference model",
+            options=list(SUPPORTED_MODEL_MODES),
+            key="model_mode",
+        )
+        st.divider()
+        st.markdown("**Add custom SMILES (unseen S2 compound)**")
+        if len(st.session_state.get("selected_drugs", [])) >= 5:
+            st.warning("5 of 5 medications selected. Remove one before adding.")
+        c_name, c_smi = st.columns(2)
+        with c_name:
+            custom_name = st.text_input(
+                "Compound name",
+                placeholder="e.g., NovelNSAID-01",
+                key="custom_smiles_name",
+            )
+        with c_smi:
+            custom_smiles = st.text_input(
+                "SMILES",
+                placeholder="e.g., CC(=O)Oc1ccc(F)cc1C(=O)O",
+                key="custom_smiles_str",
+            )
+        if st.button("Add custom compound", icon=":material/add:", key="add_custom_smiles_btn"):
+            try:
+                badge = engine.register_custom_smiles(custom_name, custom_smiles)
+                current = list(st.session_state.get("selected_drugs", []))
+                if badge.drug_name in current:
+                    st.toast(f"Updated {badge.drug_name}.", icon=":material/check_circle:")
+                    st.rerun()
+                elif len(current) >= 5:
+                    st.warning(
+                        f"Registered {badge.drug_name}, but 5 of 5 drugs are already selected."
+                    )
+                else:
+                    current.append(badge.drug_name)
+                    st.session_state["_pending_drugs"] = current
+                    st.toast(
+                        f"Added {badge.drug_name} as unseen S2 drug.",
+                        icon=":material/check_circle:",
+                    )
+                    st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+
+def _render_check_medicines_tab(
     engine: IMEPInferenceEngine,
+    store: SafeMixStore,
+    assistant: SafeMixAssistant,
     available_drugs: list[str],
-    model_mode: str,
+    user: UserProfile | None,
+    clinician_mode: bool,
 ) -> None:
-    """View 1: Centered prescription screening, live swap confirmation, verdict, and XAI."""
+    """Tab 1: Prescription safety check, photo OCR, traffic-light verdict, and XAI."""
+    if user is not None:
+        saved_meds = _get_saved_medicines(store, user)
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if st.button(
+                f"Load My Medicines ({len(saved_meds)})",
+                icon=":material/medical_services:",
+                key="load_my_meds_btn",
+                disabled=len(saved_meds) == 0,
+            ):
+                st.session_state["_pending_drugs"] = list(saved_meds[:5])
+                st.rerun()
+            if st.button(
+                "Save to My Medicines",
+                icon=":material/bookmark:",
+                key="save_my_meds_btn",
+                disabled=len(st.session_state.get("selected_drugs", [])) == 0,
+            ):
+                _set_saved_medicines(store, user, list(st.session_state["selected_drugs"]))
+                st.toast("Saved to My Medicines.", icon=":material/check_circle:")
+                st.rerun()
+
     selected_drugs = st.multiselect(
         "Medications",
         options=available_drugs,
@@ -547,11 +1173,11 @@ def _render_screening_view(
         format_func=_format_drug_option,
         on_change=_on_regimen_change,
         label_visibility="collapsed",
-        placeholder="Select 2 to 5 medications...",
+        placeholder="Type medicine name (e.g., Panadol, Disprin, Warfarin, Risek)",
     )
 
     st.pills(
-        "Scenarios",
+        "Examples",
         options=list(SCENARIO_CHIPS.keys()),
         selection_mode="single",
         key="active_scenario",
@@ -559,9 +1185,14 @@ def _render_screening_view(
         label_visibility="collapsed",
     )
 
+    _render_prescription_scanner(assistant)
+
+    if clinician_mode:
+        _render_clinician_model_controls(engine)
+
     if len(selected_drugs) < 2:
         st.info(
-            "Select at least two medications above or click a scenario to run a safety check.",
+            "Select at least two medicines above, pick an example, or scan a prescription photo.",
             icon=":material/medication:",
         )
         return
@@ -570,20 +1201,27 @@ def _render_screening_view(
     last_swap = st.session_state.get("last_swap")
     if isinstance(last_swap, dict):
         with st.container(border=True):
-            st.success(
-                f"Swapped {last_swap['from']} → {last_swap['to']} · "
-                f"Risk dropped {last_swap['before_risk']:.2f} → {last_swap['after_risk']:.2f}",
-                icon=":material/check_circle:",
-            )
+            if clinician_mode:
+                swap_msg = (
+                    f"Swapped {last_swap['from']} → {last_swap['to']} · "
+                    f"Risk dropped {last_swap['before_risk']:.2f} → {last_swap['after_risk']:.2f}"
+                )
+            else:
+                swap_msg = (
+                    f"Changed {last_swap['from']} to {last_swap['to']} — "
+                    "this combination is safer."
+                )
+            st.success(swap_msg, icon=":material/check_circle:")
             if last_swap.get("note"):
                 st.caption(str(last_swap["note"]))
             st.button(
-                "Undo swap",
+                "Undo swap" if clinician_mode else "Undo change",
                 icon=":material/undo:",
                 key="undo_swap_btn",
                 on_click=_on_undo_swap,
             )
 
+    model_mode = str(st.session_state.get("model_mode", MODEL_MODE_HYBRID))
     try:
         result = engine.screen_regimen(
             selected_drugs,
@@ -594,9 +1232,17 @@ def _render_screening_view(
         st.error(str(exc))
         return
 
-    _render_verdict_panel(result)
+    st.session_state["last_screening_result"] = result
+    history_source = str(st.session_state.pop("pending_history_source", "manual"))
+    _record_history_if_new(store, user, result, source=history_source)
 
-    # Adaptive 2-drug vs. 3–5 drug switcher
+    if not clinician_mode:
+        _render_patient_verdict_panel(engine, result)
+        return
+
+    _render_doctor_verdict_panel(result)
+
+    # Adaptive 2-drug vs. 3-5 drug switcher in Doctor / Viva mode
     sorted_pairs = sorted(result.pair_analyses, key=lambda p: p.risk_index, reverse=True)
     if len(result.drugs) == 2:
         _render_molecules_section(engine, sorted_pairs[0])
@@ -630,8 +1276,438 @@ def _render_screening_view(
             _render_molecules_section(engine, pair_map[str(poly_choice)])
 
 
+# ---------------------------------------------------------------------------
+# Tab 2: Ask Assistant
+# ---------------------------------------------------------------------------
+
+
+def _render_rtl_urdu_html(text: str) -> None:
+    """Safely render Urdu-script text right-to-left with readable senior typography."""
+    safe_html = html.escape(text).replace("\n", "<br>")
+    st.markdown(
+        (
+            '<div dir="rtl" lang="ur" '
+            "style=\"font-family: 'Noto Naskh Arabic', 'Segoe UI', Tahoma, sans-serif; "
+            'font-size: 1.15rem; line-height: 1.9;">'
+            f"{safe_html}</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _execute_chat_turn(
+    assistant: SafeMixAssistant,
+    store: SafeMixStore,
+    user: UserProfile | None,
+    prompt_text: str,
+    active_drugs: list[str],
+    language_pref: str,
+) -> None:
+    """Run one grounded assistant turn, append to chat_messages, and record history."""
+    messages: list[dict[str, Any]] = list(st.session_state.get("chat_messages", []))
+    prior_history = [
+        {"role": str(m["role"]), "content": str(m["content"])}
+        for m in messages
+        if m.get("role") in ("user", "assistant")
+    ]
+    messages.append(
+        {
+            "role": "user",
+            "content": prompt_text,
+            "is_rtl_urdu": contains_urdu_script(prompt_text),
+        }
+    )
+
+    turn: AssistantTurnResult = assistant.chat_turn(
+        user_message=prompt_text,
+        active_drugs=active_drugs,
+        language_pref=language_pref,
+        chat_history=prior_history,
+    )
+
+    top_pair_a: str | None = None
+    top_pair_b: str | None = None
+    is_flagged = False
+    if turn.screening_result is not None and turn.screening_result.pair_analyses:
+        top_pair = max(
+            turn.screening_result.pair_analyses,
+            key=lambda p: (_SEVERITY_RANK.get(p.severity_label, 0), p.risk_index),
+        )
+        top_pair_a = top_pair.drug_a
+        top_pair_b = top_pair.drug_b
+        is_flagged = _pair_is_chemically_explainable(top_pair)
+        st.session_state["last_screening_result"] = turn.screening_result
+        _record_history_if_new(store, user, turn.screening_result, source="chatbot")
+
+    messages.append(
+        {
+            "role": "assistant",
+            "content": turn.reply_text,
+            "is_rtl_urdu": bool(turn.is_rtl_urdu or contains_urdu_script(turn.reply_text)),
+            "engine_verified": turn.screening_result is not None,
+            "engine_latency_ms": float(turn.engine_latency_ms),
+            "provider_used": turn.provider_used,
+            "top_pair_a": top_pair_a,
+            "top_pair_b": top_pair_b,
+            "is_flagged": is_flagged,
+        }
+    )
+    st.session_state["chat_messages"] = messages
+
+
+def _render_ask_assistant_tab(
+    engine: IMEPInferenceEngine,
+    store: SafeMixStore,
+    assistant: SafeMixAssistant,
+    user: UserProfile | None,
+) -> None:
+    """Tab 2: Grounded bilingual (English, RTL Urdu, Roman Urdu) clinical assistant."""
+    active_drugs = list(st.session_state.get("selected_drugs", []))
+
+    lang_label = st.segmented_control(
+        "Assistant language",
+        options=list(LANGUAGE_OPTIONS.keys()),
+        default="Auto",
+        required=True,
+        key="assistant_lang_label",
+        label_visibility="collapsed",
+    )
+    lang_pref = LANGUAGE_OPTIONS.get(str(lang_label), "auto")
+
+    if active_drugs:
+        st.caption(f"Current medicines in context: {', '.join(active_drugs)}")
+
+    # 3 one-tap starter buttons in a horizontal row
+    s1, s2, s3 = st.columns(3)
+    starter_prompt: str | None = None
+    starter_lang = lang_pref
+    with s1:
+        if st.button(
+            "Check my medicines",
+            icon=":material/medication:",
+            width="stretch",
+            key="starter_check_current",
+        ):
+            starter_prompt = (
+                f"Please check my current medicines ({', '.join(active_drugs)}) and explain "
+                "any risks simply."
+                if active_drugs
+                else "Please check my current medicines and explain how to stay safe."
+            )
+    with s2:
+        if st.button(
+            "Roman Urdu",
+            icon=":material/chat:",
+            width="stretch",
+            key="starter_roman_ur",
+        ):
+            starter_prompt = (
+                f"Meri dawaiyan ({', '.join(active_drugs)}) check karein aur Roman Urdu mein "
+                "aasan alfaaz mein samjhayein."
+                if active_drugs
+                else "Meri dawaiyon ke baare mein Roman Urdu mein samjhayein."
+            )
+            starter_lang = "roman_ur"
+    with s3:
+        if st.button(
+            "اردو میں بتائیں",
+            icon=":material/chat:",
+            width="stretch",
+            key="starter_urdu",
+        ):
+            starter_prompt = (
+                f"میری دوائیوں ({'، '.join(active_drugs)}) کے باہمی اثرات اردو میں آسان الفاظ میں بتائیں۔"
+                if active_drugs
+                else "میری دوائیوں کے باہمی اثرات اردو میں بتائیں۔"
+            )
+            starter_lang = "ur"
+
+    # Optional compact expander to attach a prescription photo directly to chat
+    with st.expander(
+        "Attach prescription photo to chat",
+        expanded=False,
+        icon=":material/photo_camera:",
+    ):
+        st.caption("Photos are analyzed in memory and never stored.")
+        chat_img = st.file_uploader(
+            "Upload prescription photo",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="chat_rx_uploader",
+        )
+        if chat_img is not None and st.button(
+            "Scan & ask assistant",
+            type="primary",
+            icon=":material/photo_camera:",
+            key="chat_scan_ask_btn",
+        ):
+            with st.spinner("Reading prescription photo and verifying with SafeMix Engine..."):
+                scan = assistant.extract_medicines_from_image(chat_img.getvalue())
+                if scan.matched_drugs:
+                    scan_drugs = list(scan.matched_drugs[:5])
+                    photo_prompt = (
+                        f"I scanned my prescription photo and found: {', '.join(scan_drugs)}. "
+                        "Are these safe to take together?"
+                    )
+                    _execute_chat_turn(
+                        assistant=assistant,
+                        store=store,
+                        user=user,
+                        prompt_text=photo_prompt,
+                        active_drugs=scan_drugs,
+                        language_pref=lang_pref,
+                    )
+                    st.rerun()
+                else:
+                    st.warning(
+                        scan.notes or "No recognized medicines found in that photo.",
+                        icon=":material/warning:",
+                    )
+
+    if starter_prompt is not None:
+        with st.spinner("Verifying with SafeMix Engine..."):
+            _execute_chat_turn(
+                assistant=assistant,
+                store=store,
+                user=user,
+                prompt_text=starter_prompt,
+                active_drugs=active_drugs,
+                language_pref=starter_lang,
+            )
+        st.rerun()
+
+    # Render chat history
+    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
+    if not messages:
+        st.info(
+            "Ask any question about your medicines in English, Urdu (اردو), or Roman Urdu. "
+            "Every safety answer is verified by the SafeMix clinical engine first.",
+            icon=":material/chat:",
+        )
+
+    for idx, msg in enumerate(messages):
+        role = str(msg.get("role", "assistant"))
+        content = str(msg.get("content", ""))
+        is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
+        with st.chat_message(role):
+            if is_rtl:
+                _render_rtl_urdu_html(content)
+            else:
+                st.markdown(content)
+
+            if role == "assistant" and msg.get("engine_verified"):
+                latency_ms = float(msg.get("engine_latency_ms", 0.0))
+                provider = str(msg.get("provider_used", "SafeMix"))
+                st.caption(
+                    f"Verified by SafeMix Engine (DDInter + Hybrid ML · {latency_ms:.0f} ms · {provider})"
+                )
+
+            if (
+                role == "assistant"
+                and msg.get("top_pair_a")
+                and msg.get("top_pair_b")
+                and msg.get("is_flagged")
+            ):
+                with st.expander(
+                    "See Chemical Picture",
+                    expanded=False,
+                    icon=":material/science:",
+                ):
+                    _render_simple_chemical_picture(
+                        engine,
+                        str(msg["top_pair_a"]),
+                        str(msg["top_pair_b"]),
+                        key_prefix=f"chat_{idx}",
+                    )
+
+    user_prompt = st.chat_input(
+        "Ask in English, Urdu, or Roman Urdu (e.g., Kya main Panadol aur Disprin saath le sakta hoon?)"
+    )
+    if user_prompt:
+        with st.spinner("Verifying with SafeMix Engine..."):
+            _execute_chat_turn(
+                assistant=assistant,
+                store=store,
+                user=user,
+                prompt_text=user_prompt,
+                active_drugs=active_drugs,
+                language_pref=lang_pref,
+            )
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Tab 3: My History
+# ---------------------------------------------------------------------------
+
+
+def _history_badge(top_severity: str, max_risk: float) -> tuple[str, str, str]:
+    """Return (label, color, material_icon) for a history entry traffic-light badge."""
+    if top_severity == "Major" or max_risk >= 0.55:
+        return "Danger", "red", ":material/dangerous:"
+    if top_severity == "Moderate" or max_risk >= 0.35:
+        return "Caution", "orange", ":material/warning:"
+    return "Safe", "green", ":material/check_circle:"
+
+
+def _format_history_date(iso_str: str) -> str:
+    """Format an ISO-8601 timestamp into a clean human-readable date string."""
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        return dt.strftime("%b %d, %Y · %H:%M UTC")
+    except ValueError:
+        return iso_str
+
+
+def _render_my_history_tab(
+    engine: IMEPInferenceEngine,
+    store: SafeMixStore,
+    user: UserProfile | None,
+) -> None:
+    """Tab 3: Saved medicine cabinet, past checks with Re-check, and Doctor Visit Summary."""
+    if user is None:
+        with st.container(border=True):
+            st.subheader("Keep track of your medicines")
+            st.markdown(
+                "Sign in from the top-right **Account** menu to save your daily medicines, "
+                "review past safety checks, and download summaries for your doctor."
+            )
+            if st.button(
+                "Try Demo Patient (Ahmed)",
+                type="primary",
+                icon=":material/person:",
+                key="history_try_demo_btn",
+            ):
+                demo_user, _, _ = build_demo_session_state()
+                _login_user(store, demo_user)
+                st.toast("Signed in as Ahmed (Demo Patient).", icon=":material/check_circle:")
+                st.rerun()
+        return
+
+    # 1. My Saved Medicines
+    st.subheader("My Saved Medicines")
+    saved_meds = _get_saved_medicines(store, user)
+    if saved_meds:
+        st.markdown(" · ".join(f"**{m}**" for m in saved_meds))
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if st.button(
+                "Load into Checker",
+                type="primary",
+                icon=":material/medication:",
+                key="hist_load_saved_btn",
+            ):
+                st.session_state["_pending_drugs"] = list(saved_meds[:5])
+                st.session_state["_pending_tab"] = "Check Medicines"
+                st.rerun()
+            if st.button(
+                "Clear Saved",
+                icon=":material/delete:",
+                key="hist_clear_saved_btn",
+            ):
+                _set_saved_medicines(store, user, [])
+                st.toast("Cleared saved medicines.", icon=":material/check_circle:")
+                st.rerun()
+    else:
+        st.caption(
+            "No saved medicines yet. Select your medicines on the Check Medicines tab and click "
+            "**Save to My Medicines**."
+        )
+
+    st.divider()
+
+    # 2. Doctor Visit Summary
+    st.subheader("Doctor Visit Summary")
+    summary_result: RegimenScreeningResult | None = st.session_state.get("last_screening_result")
+    selected_drugs = list(st.session_state.get("selected_drugs", []))
+    if summary_result is None and len(selected_drugs) >= 2:
+        try:
+            summary_result = engine.screen_regimen(
+                selected_drugs,
+                model_mode=str(st.session_state.get("model_mode", MODEL_MODE_HYBRID)),
+                compute_recommendations=True,
+            )
+        except ValueError:
+            summary_result = None
+
+    if summary_result is not None:
+        st.caption(f"Ready for current regimen: {', '.join(summary_result.drugs)}")
+        txt_report = format_doctor_summary_text(user.display_name, summary_result)
+        html_report = format_doctor_summary_html(user.display_name, summary_result)
+        d1, d2 = st.columns(2)
+        with d1:
+            st.download_button(
+                "Download Summary (.txt)",
+                data=txt_report,
+                file_name="safemix_doctor_summary.txt",
+                mime="text/plain",
+                icon=":material/download:",
+                width="stretch",
+                key="download_summary_txt",
+            )
+        with d2:
+            st.download_button(
+                "Download Printable Summary (.html)",
+                data=html_report,
+                file_name="safemix_doctor_summary.html",
+                mime="text/html",
+                icon=":material/download:",
+                width="stretch",
+                key="download_summary_html",
+            )
+    else:
+        st.caption("Screen at least two medicines to generate a downloadable Doctor Visit Summary.")
+
+    st.divider()
+
+    # 3. Past Safety Checks
+    st.subheader("Past Safety Checks")
+    entries = _get_history_entries(store, user)
+    if not entries:
+        st.info("No past safety checks recorded yet.", icon=":material/history:")
+        return
+
+    for entry in entries:
+        label, color, icon = _history_badge(entry.top_severity, entry.max_risk)
+        source_label = HISTORY_SOURCE_LABELS.get(entry.source, entry.source.title())
+        with st.container(border=True):
+            top_left, top_right = st.columns([2.6, 1.4], vertical_alignment="center")
+            with top_left:
+                st.badge(label, color=color, icon=icon)
+                st.markdown(f"**{', '.join(entry.drugs)}**")
+            with top_right:
+                with st.container(
+                    horizontal=True,
+                    horizontal_alignment="right",
+                    vertical_alignment="center",
+                ):
+                    if st.button(
+                        "Re-check",
+                        icon=":material/refresh:",
+                        key=f"recheck_entry_{entry.id}",
+                    ):
+                        st.session_state["_pending_drugs"] = list(entry.drugs[:5])
+                        st.session_state["_pending_tab"] = "Check Medicines"
+                        st.rerun()
+                    if st.button(
+                        "",
+                        icon=":material/delete:",
+                        key=f"delete_entry_{entry.id}",
+                        help="Delete this entry",
+                    ):
+                        _delete_history_entry(store, user, entry.id)
+                        st.rerun()
+
+            if entry.summary_text:
+                st.caption(entry.summary_text)
+            st.caption(f"{_format_history_date(entry.created_at)} · Source: {source_label}")
+
+
+# ---------------------------------------------------------------------------
+# Tab 4: Benchmarks (Doctor / Viva Mode)
+# ---------------------------------------------------------------------------
+
+
 def _render_benchmarks_view() -> None:
-    """View 2: Dynamic S0/S1/S2 benchmarks, calibration, ablations, PyTDC, and error analysis."""
+    """View 4: Dynamic S0/S1/S2 benchmarks, calibration, ablations, PyTDC, and error analysis."""
     eda_stats = _load_json_artifact(str(ARTIFACTS_DIR / "eda_stats.json"))
     bench_df = _load_csv_artifact(str(ARTIFACTS_DIR / "benchmark_table.csv"))
     cal_audit = _load_json_artifact(str(ARTIFACTS_DIR / "calibration_audit.json"))
@@ -664,9 +1740,13 @@ def _render_benchmarks_view() -> None:
             with e2:
                 st.metric("Catalog drugs", f"{int(eda_stats.get('filtered_unique_drugs', 0)):,}")
             with e3:
-                st.metric("SMILES coverage", f"{float(eda_stats.get('smiles_coverage_pct', 0.0)):.1f}%")
+                st.metric(
+                    "SMILES coverage", f"{float(eda_stats.get('smiles_coverage_pct', 0.0)):.1f}%"
+                )
             with e4:
-                st.metric("Murcko scaffolds", f"{int(eda_stats.get('unique_murcko_scaffolds', 0)):,}")
+                st.metric(
+                    "Murcko scaffolds", f"{int(eda_stats.get('unique_murcko_scaffolds', 0)):,}"
+                )
 
         if bench_df is not None and not bench_df.empty:
             regimes = ["S0", "S1", "S2"]
@@ -937,7 +2017,9 @@ def _render_benchmarks_view() -> None:
                         for it in items
                     ]
                 )
-                bucket_label = "false positive" if bucket_key == "false_positives" else "false negative"
+                bucket_label = (
+                    "false positive" if bucket_key == "false_positives" else "false negative"
+                )
                 st.dataframe(
                     err_df,
                     width="stretch",
@@ -976,145 +2058,256 @@ def _render_benchmarks_view() -> None:
                             st.caption(f"Canonical SMILES: `{smi}`")
 
 
-def _sync_scenario_pill() -> None:
-    """Sync the scenario pill selection with the current medication list."""
-    current_set = set(st.session_state.get("selected_drugs", []))
-    matched: str | None = None
-    for chip_label, preset_key in SCENARIO_CHIPS.items():
-        if set(CLINICAL_PRESETS[preset_key]["drugs"]) == current_set:
-            matched = chip_label
-            break
-    st.session_state["active_scenario"] = matched
+# ---------------------------------------------------------------------------
+# Tab 5: MCP Server (Doctor / Viva Mode)
+# ---------------------------------------------------------------------------
 
 
-def _on_scenario_change() -> None:
-    """Sync the regimen multiselect and clear swap banner when a scenario chip is clicked."""
-    chosen = st.session_state.get("active_scenario")
-    st.session_state["last_swap"] = None
-    if chosen in SCENARIO_CHIPS:
-        preset_key = SCENARIO_CHIPS[chosen]
-        st.session_state["selected_drugs"] = list(CLINICAL_PRESETS[preset_key]["drugs"])
+def _render_mcp_server_tab(engine: IMEPInferenceEngine) -> None:
+    """Tab 5: Model Context Protocol integration guide and interactive live tool runner."""
+    # Share the already-cached engine with src.mcp_server to avoid duplicate loading
+    if mcp_server._ENGINE is None:
+        mcp_server._ENGINE = engine
+
+    st.subheader("SafeMix Clinical Safety MCP Server")
+    st.markdown(
+        "External AI clients such as **Claude Desktop**, **Cursor**, and **ChatGPT / OpenAI Agents** "
+        "can connect to SafeMix (`safemix-clinical-safety`) over the Model Context Protocol (MCP) "
+        "to call our deterministic DDInter, WHO ATC, ISMP LASA, Hybrid ML, and RDKit XAI engine "
+        "as verified clinical tools."
+    )
+
+    with st.expander("Client Configuration (`mcp_config.json`)", expanded=False, icon=":material/hub:"):
+        st.code(get_mcp_client_config_json(REPO_ROOT), language="json")
+        st.caption(
+            "Launch locally via `uv run python -m src.mcp_server` (stdio) or "
+            "`uv run python -m src.mcp_server --transport streamable-http --port 8080`."
+        )
+
+    st.subheader("Live MCP Tool Runner")
+    tool_by_name = {t["name"]: t for t in MCP_TOOL_CATALOG}
+    selected_tool = st.selectbox(
+        "Select MCP tool",
+        options=list(tool_by_name.keys()),
+        key="mcp_selected_tool",
+    )
+    st.caption(tool_by_name[selected_tool]["description"])
+
+    if selected_tool == "screen_prescription":
+        drugs_csv = st.text_input(
+            "Drugs (comma-separated, supports brand names)",
+            value="Warfarin, Loprin",
+            key="mcp_screen_drugs",
+        )
+        mcp_model_mode = st.selectbox(
+            "Model mode",
+            options=list(SUPPORTED_MODEL_MODES),
+            key="mcp_screen_model_mode",
+        )
+        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
+            drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
+            st.session_state["mcp_last_output"] = screen_prescription(
+                drugs=drug_list,
+                model_mode=mcp_model_mode,
+            )
+
+    elif selected_tool == "explain_drug_pair_chemistry":
+        c1, c2, c3 = st.columns([2, 2, 1.2])
+        with c1:
+            drug_a = st.text_input("Drug A", value="Warfarin", key="mcp_chem_a")
+        with c2:
+            drug_b = st.text_input("Drug B", value="Aspirin", key="mcp_chem_b")
+        with c3:
+            chem_method = st.selectbox("Method", options=["shap", "gatv2"], key="mcp_chem_method")
+        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
+            st.session_state["mcp_last_output"] = explain_drug_pair_chemistry(
+                drug_a=drug_a,
+                drug_b=drug_b,
+                method=chem_method,
+            )
+
+    elif selected_tool == "recommend_safer_swaps":
+        drugs_csv = st.text_input(
+            "Drugs (comma-separated)",
+            value="Warfarin, Aspirin",
+            key="mcp_swap_drugs",
+        )
+        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
+            drug_list = [d.strip() for d in drugs_csv.split(",") if d.strip()]
+            st.session_state["mcp_last_output"] = recommend_safer_swaps(drugs=drug_list)
+
+    elif selected_tool == "resolve_medicine_name":
+        query_text = st.text_input(
+            "Brand, generic, or misspelled medicine name",
+            value="Panadol",
+            key="mcp_resolve_query",
+        )
+        if st.button("Run MCP Tool", type="primary", icon=":material/play_arrow:", key="run_mcp_btn"):
+            st.session_state["mcp_last_output"] = resolve_medicine_name(query=query_text)
+
+    if "mcp_last_output" in st.session_state:
+        st.json(st.session_state["mcp_last_output"])
 
 
-def _on_regimen_change() -> None:
-    """Clear swap banner and sync scenario chip when the user edits the medication list."""
-    st.session_state["last_swap"] = None
-    _sync_scenario_pill()
+# ---------------------------------------------------------------------------
+# Account & Settings Popover
+# ---------------------------------------------------------------------------
 
 
-def _on_theme_change() -> None:
-    """Persist the selected theme mode in query parameters for native Streamlit sync."""
-    mode = st.session_state.get("ui_theme_mode", "System")
-    if mode == "Light":
-        st.query_params["theme"] = "light"
-    else:
-        st.query_params.pop("theme", None)
+def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> None:
+    """Render the top-right Account & Theme popover."""
+    label = user.display_name.split()[0] if user is not None else "Sign in"
+    with st.popover(label, icon=":material/person:"):
+        if user is not None:
+            st.markdown(f"**{user.display_name}**")
+            role_note = "Isolated Demo Session" if user.is_demo else f"@{user.username}"
+            st.caption(role_note)
+            if st.button(
+                "Sign out",
+                icon=":material/logout:",
+                width="stretch",
+                key="sign_out_btn",
+            ):
+                _logout_user()
+                st.rerun()
+        else:
+            if st.button(
+                "Try Demo Patient (Ahmed)",
+                type="primary",
+                icon=":material/person:",
+                width="stretch",
+                key="popover_demo_btn",
+            ):
+                demo_user, _, _ = build_demo_session_state()
+                _login_user(store, demo_user)
+                st.toast("Signed in as Ahmed (Demo Patient).", icon=":material/check_circle:")
+                st.rerun()
+
+            st.divider()
+            auth_mode = st.segmented_control(
+                "Auth mode",
+                options=["Sign in", "Create account"],
+                default="Sign in",
+                required=True,
+                key="auth_popover_mode",
+                label_visibility="collapsed",
+            )
+            if auth_mode == "Sign in":
+                with st.form("signin_form", clear_on_submit=False):
+                    u_name = st.text_input("Username", key="signin_username")
+                    u_pass = st.text_input("Password", type="password", key="signin_password")
+                    submitted = st.form_submit_button("Sign in", width="stretch")
+                if submitted:
+                    authed = store.authenticate_user(u_name, u_pass)
+                    if authed is None:
+                        st.error("Invalid username or password.")
+                    else:
+                        _login_user(store, authed)
+                        st.toast(
+                            f"Welcome back, {authed.display_name}.",
+                            icon=":material/check_circle:",
+                        )
+                        st.rerun()
+            else:
+                with st.form("signup_form", clear_on_submit=False):
+                    new_user = st.text_input("Username", placeholder="e.g., ahmed_68")
+                    new_name = st.text_input("Display name", placeholder="e.g., Ahmed Khan")
+                    new_pass = st.text_input(
+                        "Password (6–64 chars)",
+                        type="password",
+                    )
+                    created_btn = st.form_submit_button("Create account", width="stretch")
+                if created_btn:
+                    try:
+                        created = store.create_user(new_user, new_name, new_pass)
+                        _login_user(store, created)
+                        st.toast(
+                            f"Account created for {created.display_name}.",
+                            icon=":material/check_circle:",
+                        )
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+
+        st.divider()
+        st.caption("Appearance")
+        st.segmented_control(
+            "Theme",
+            options=["System", "Light"],
+            required=True,
+            key="ui_theme_mode",
+            on_change=_on_theme_change,
+            label_visibility="collapsed",
+        )
+        st.divider()
+        st.caption(DISCLAIMER_TEXT)
+
+
+# ---------------------------------------------------------------------------
+# Main Entrypoint
+# ---------------------------------------------------------------------------
 
 
 def main() -> None:
-    """Entry point for the IMEP Streamlit clinical decision-support application."""
+    """Entry point for the SafeMix v5 Streamlit clinical medication safety app."""
     st.set_page_config(
-        page_title="Medication check — IMEP",
+        page_title="SafeMix — Medication Safety",
         page_icon=":material/medication:",
         layout="centered",
         initial_sidebar_state="collapsed",
     )
 
     engine = load_engine()
+    store = load_store()
+    assistant = load_assistant()
     available = engine.available_drugs()
 
-    # Initialize session state cleanly before instantiating widgets
+    user = _rehydrate_session(store)
+
+    # Apply deferred programmatic navigation / drug-list updates before instantiating widgets
+    if "_pending_drugs" in st.session_state:
+        pending_drugs = [
+            d for d in st.session_state.pop("_pending_drugs") if d in available
+        ]
+        st.session_state["selected_drugs"] = pending_drugs[:5]
+        st.session_state["last_swap"] = None
+
+    if "_pending_tab" in st.session_state:
+        st.session_state["active_tab"] = st.session_state.pop("_pending_tab")
+
+    # Initialize session state cleanly before widgets
     if "selected_drugs" not in st.session_state:
         st.session_state["selected_drugs"] = ["Warfarin", "Aspirin"]
     else:
         st.session_state["selected_drugs"] = [
             d for d in st.session_state["selected_drugs"] if d in available
         ]
-    current_drug_set = {d.lower() for d in st.session_state["selected_drugs"]}
-    matched_scenario = next(
-        (
-            label
-            for label, preset_key in SCENARIO_CHIPS.items()
-            if {d.lower() for d in CLINICAL_PRESETS[preset_key]["drugs"]} == current_drug_set
-        ),
-        None,
-    )
-    st.session_state["active_scenario"] = matched_scenario
+    _sync_scenario_pill()
+
     if "model_mode" not in st.session_state:
         st.session_state["model_mode"] = MODEL_MODE_HYBRID
     if "last_swap" not in st.session_state:
         st.session_state["last_swap"] = None
+    if "clinician_mode" not in st.session_state:
+        st.session_state["clinician_mode"] = False
+    if "chat_messages" not in st.session_state:
+        st.session_state["chat_messages"] = []
 
     qp_theme = st.query_params.get("theme", "system")
     initial_mode = "Light" if str(qp_theme).lower() == "light" else "System"
     if "ui_theme_mode" not in st.session_state:
         st.session_state["ui_theme_mode"] = initial_mode
 
-    # Single clean top bar (zero sidebar, zero footer)
+    # Decluttered top bar (3 items: SafeMix title, Doctor/Viva toggle, Account popover)
     left, right = st.columns([1.8, 3.2], vertical_alignment="center")
     with left:
-        st.title("Medication check")
-        st.badge("Research prototype", color="gray", icon=":material/science:")
+        st.title("SafeMix")
     with right:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
-            active_view = st.segmented_control(
-                "View",
-                options=["Screening", "Benchmarks"],
-                default="Screening",
-                required=True,
-                key="active_view",
-                label_visibility="collapsed",
-            )
-            with st.popover("", icon=":material/tune:"):
-                model_mode = st.selectbox(
-                    "Inference model",
-                    options=list(SUPPORTED_MODEL_MODES),
-                    key="model_mode",
-                )
-                st.divider()
-                st.markdown("**Add custom SMILES**")
-                if len(st.session_state["selected_drugs"]) >= 5:
-                    st.warning("5 of 5 medications selected. Remove one before adding.")
-                custom_name = st.text_input("Name", placeholder="e.g., NovelNSAID-01")
-                custom_smiles = st.text_input(
-                    "SMILES",
-                    placeholder="e.g., CC(=O)Oc1ccc(F)cc1C(=O)O",
-                )
-                if st.button("Add", icon=":material/add:", width="stretch"):
-                    try:
-                        badge = engine.register_custom_smiles(custom_name, custom_smiles)
-                        current = list(st.session_state["selected_drugs"])
-                        if badge.drug_name in current:
-                            st.toast(f"Updated {badge.drug_name}.", icon=":material/check_circle:")
-                            st.rerun()
-                        elif len(current) >= 5:
-                            st.warning(
-                                f"Registered {badge.drug_name}, but 5 of 5 drugs are already selected."
-                            )
-                        else:
-                            current.append(badge.drug_name)
-                            st.session_state["selected_drugs"] = current
-                            st.session_state["active_scenario"] = None
-                            st.session_state["last_swap"] = None
-                            st.toast(
-                                f"Added {badge.drug_name} as unseen S2 drug.",
-                                icon=":material/check_circle:",
-                            )
-                            st.rerun()
-                    except ValueError as exc:
-                        st.error(str(exc))
-                st.divider()
-                st.caption(DISCLAIMER_TEXT)
+            clinician_mode = st.toggle("Doctor / Viva", key="clinician_mode")
+            _render_account_popover(store, user)
 
-            st.segmented_control(
-                "Theme",
-                options=["System", "Light"],
-                required=True,
-                key="ui_theme_mode",
-                on_change=_on_theme_change,
-                label_visibility="collapsed",
-            )
-
+    # Sync theme with Streamlit's localStorage key (session token in ?s= survives reload)
     target_theme = "Light" if st.session_state["ui_theme_mode"] == "Light" else "System"
     st.html(
         f"""
@@ -1130,10 +2323,45 @@ def main() -> None:
         unsafe_allow_javascript=True,
     )
 
-    if active_view == "Benchmarks":
+    # Programmatic navigation bar (safe reset if switching off Doctor/Viva mode)
+    nav_options = CLINICIAN_TABS if clinician_mode else PATIENT_TABS
+    if st.session_state.get("active_tab") not in nav_options:
+        st.session_state["active_tab"] = "Check Medicines"
+
+    active_tab = st.segmented_control(
+        "Navigation",
+        options=nav_options,
+        required=True,
+        key="active_tab",
+        label_visibility="collapsed",
+    )
+
+    if active_tab == "Check Medicines":
+        _render_check_medicines_tab(
+            engine=engine,
+            store=store,
+            assistant=assistant,
+            available_drugs=available,
+            user=user,
+            clinician_mode=bool(clinician_mode),
+        )
+    elif active_tab == "Ask Assistant":
+        _render_ask_assistant_tab(
+            engine=engine,
+            store=store,
+            assistant=assistant,
+            user=user,
+        )
+    elif active_tab == "My History":
+        _render_my_history_tab(
+            engine=engine,
+            store=store,
+            user=user,
+        )
+    elif active_tab == "Benchmarks":
         _render_benchmarks_view()
-    else:
-        _render_screening_view(engine, available, model_mode=str(model_mode))
+    elif active_tab == "MCP Server":
+        _render_mcp_server_tab(engine)
 
 
 if __name__ == "__main__":
