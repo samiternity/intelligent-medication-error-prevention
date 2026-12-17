@@ -107,67 +107,72 @@ CLINICIAN_TABS: tuple[str, ...] = (
 )
 
 _SAFEMIX_LOGO_SVG = (
-    '<svg width="30" height="30" viewBox="0 0 32 32" fill="none" '
-    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
-    '<path d="M16 2.5L5 6.8V15.4C5 22.1 9.7 27.6 16 29.5C22.3 27.6 27 22.1 27 15.4V6.8L16 2.5Z" '
-    'fill="#0B5E58"/>'
-    '<path d="M16 4.4L6.8 8V15.4C6.8 21.1 10.7 25.8 16 27.5C21.3 25.8 25.2 21.1 25.2 15.4V8L16 4.4Z" '
-    'fill="#0D9488"/>'
-    '<rect x="14.1" y="10.2" width="3.8" height="11.6" rx="1.1" fill="#FFFFFF"/>'
-    '<rect x="10.2" y="14.1" width="11.6" height="3.8" rx="1.1" fill="#FFFFFF"/>'
-    "</svg>"
+    '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24">'
+    '<path fill="none" stroke="#0D9488" stroke-linecap="round" stroke-linejoin="round" '
+    'stroke-width="2" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 '
+    '4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 '
+    '19 5a1 1 0 0 1 1 1zM9 12h6m-3-3v6"/></svg>'
 )
 
 _CLAUDE_ICON_SVG = (
-    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
-    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
-    '<g stroke="#D97757" stroke-width="2.35" stroke-linecap="round">'
-    '<line x1="14" y1="3.2" x2="14" y2="24.8"/>'
-    '<line x1="3.2" y1="14" x2="24.8" y2="14"/>'
-    '<line x1="6.4" y1="6.4" x2="21.6" y2="21.6"/>'
-    '<line x1="21.6" y1="6.4" x2="6.4" y2="21.6"/>'
-    '<line x1="9.9" y1="4" x2="18.1" y2="24"/>'
-    '<line x1="24" y1="9.9" x2="4" y2="18.1"/>'
-    "</g>"
-    '<circle cx="14" cy="14" r="2.2" fill="#D97757"/>'
-    "</svg>"
+    '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 256 257">'
+    '<path fill="#d97757" d="m50.228 170.321l50.357-28.257l.843-2.463l-.843-1.361h-2.462'
+    "l-8.426-.518l-28.775-.778l-24.952-1.037l-24.175-1.296l-6.092-1.297L0 125.796l.583-3.759"
+    "l5.12-3.434l7.324.648l16.202 1.101l24.304 1.685l17.629 1.037l26.118 2.722h4.148l.583-1.685"
+    "l-1.426-1.037l-1.101-1.037l-25.147-17.045l-27.22-18.017l-14.258-10.37l-7.713-5.25"
+    "l-3.888-4.925l-1.685-10.758l7-7.713l9.397.649l2.398.648l9.527 7.323l20.35 15.75L94.817 91.9"
+    "l3.889 3.24l1.555-1.102l.195-.777l-1.75-2.917l-14.453-26.118l-15.425-26.572l-6.87-11.018"
+    "l-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0l10.63 1.426"
+    "l4.472 3.888l6.61 15.101l10.694 23.786l16.591 32.34l4.861 9.592l2.592 8.879l.973 2.722"
+    "h1.685v-1.556l1.36-18.211l2.528-22.36l2.463-28.776l.843-8.1l4.018-9.722l7.971-5.25"
+    "l6.222 2.981l5.12 7.324l-.713 4.73l-3.046 19.768l-5.962 30.98l-3.889 20.739h2.268"
+    "l2.593-2.593l10.499-13.934l17.628-22.036l7.778-8.749l9.073-9.657l5.833-4.601h11.018"
+    "l8.1 12.055l-3.628 12.443l-11.342 14.388l-9.398 12.184l-13.48 18.147l-8.426 14.518"
+    "l.778 1.166l2.01-.194l30.46-6.481l16.462-2.982l19.637-3.37l8.88 4.148l.971 4.213"
+    "l-3.5 8.62l-20.998 5.184l-24.628 4.926l-36.682 8.685l-.454.324l.519.648l16.526 1.555"
+    "l7.065.389h17.304l32.21 2.398l8.426 5.574l5.055 6.805l-.843 5.184l-12.962 6.611"
+    "l-17.498-4.148l-40.83-9.721l-14-3.5h-1.944v1.167l11.666 11.406l21.387 19.314"
+    "l26.767 24.887l1.36 6.157l-3.434 4.86l-3.63-.518l-23.526-17.693l-9.073-7.972"
+    "l-20.545-17.304h-1.36v1.814l4.73 6.935l25.017 37.59l1.296 11.536l-1.814 3.76"
+    "l-6.481 2.268l-7.13-1.297l-14.647-20.544l-15.1-23.138l-12.185-20.739l-1.49.843"
+    "l-7.194 77.448l-3.37 3.953l-7.778 2.981l-6.48-4.925l-3.436-7.972l3.435-15.749"
+    "l4.148-20.544l3.37-16.333l3.046-20.285l1.815-6.74l-.13-.454l-1.49.194l-15.295 20.999"
+    "l-23.267 31.433l-18.406 19.702l-4.407 1.75l-7.648-3.954l.713-7.064l4.277-6.286"
+    "l25.47-32.405l15.36-20.092l9.917-11.6l-.065-1.686h-.583L44.07 198.125l-12.055 1.555"
+    'l-5.185-4.86l.648-7.972l2.463-2.593l20.35-13.999z"/></svg>'
 )
 
 _CHATGPT_ICON_SVG = (
-    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
-    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
-    '<g stroke="#10A37F" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="M14 5.2C16.2 5.2 18 7 18 9.2V14L13.8 11.6L10.3 13.6V9.2C10.3 7 11.9 5.2 14 5.2Z"/>'
-    '<path d="M21.6 9.6C22.7 11.5 22.1 13.9 20.2 15L16 17.4L16 12.6L12.5 10.6L16.3 8.4C18.2 7.3 20.5 7.7 21.6 9.6Z"/>'
-    '<path d="M21.6 18.4C20.5 20.3 18.1 20.9 16.2 19.8L12 17.4L16.2 15L16.2 11L20 13.2C21.9 14.3 22.7 16.5 21.6 18.4Z"/>'
-    '<path d="M14 22.8C11.8 22.8 10 21 10 18.8V14L14.2 16.4L17.7 14.4V18.8C17.7 21 16.1 22.8 14 22.8Z"/>'
-    '<path d="M6.4 18.4C5.3 16.5 5.9 14.1 7.8 13L12 10.6L12 15.4L15.5 17.4L11.7 19.6C9.8 20.7 7.5 20.3 6.4 18.4Z"/>'
-    '<path d="M6.4 9.6C7.5 7.7 9.9 7.1 11.8 8.2L16 10.6L11.8 13L11.8 17L8 14.8C6.1 13.7 5.3 11.5 6.4 9.6Z"/>'
-    "</g>"
-    "</svg>"
+    '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24">'
+    '<path fill="#10A37F" d="M22.282 9.821a6 6 0 0 0-.516-4.91a6.05 6.05 0 0 0-6.51-2.9'
+    "A6.065 6.065 0 0 0 4.981 4.18a6 6 0 0 0-3.998 2.9a6.05 6.05 0 0 0 .743 7.097"
+    "a5.98 5.98 0 0 0 .51 4.911a6.05 6.05 0 0 0 6.515 2.9A6 6 0 0 0 13.26 24"
+    "a6.06 6.06 0 0 0 5.772-4.206a6 6 0 0 0 3.997-2.9a6.06 6.06 0 0 0-.747-7.073"
+    "M13.26 22.43a4.48 4.48 0 0 1-2.876-1.04l.141-.081l4.779-2.758a.8.8 0 0 0 .392-.681"
+    "v-6.737l2.02 1.168a.07.07 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494"
+    "M3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085l4.783 2.759a.77.77 0 0 0 .78 0"
+    "l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646"
+    "M2.34 7.896a4.5 4.5 0 0 1 2.366-1.973V11.6a.77.77 0 0 0 .388.677l5.815 3.354"
+    "l-2.02 1.168a.08.08 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872z"
+    "m16.597 3.855l-5.833-3.387L15.119 7.2a.08.08 0 0 1 .071 0l4.83 2.791"
+    "a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.667m2.01-3.023"
+    "l-.141-.085l-4.774-2.782a.78.78 0 0 0-.785 0L9.409 9.23V6.897a.07.07 0 0 1 .028-.061"
+    "l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057"
+    "V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.8.8 0 0 0-.393.681z"
+    'm1.097-2.365l2.602-1.5l2.607 1.5v2.999l-2.597 1.5l-2.607-1.5Z"/></svg>'
 )
 
 _GEMINI_ICON_SVG = (
-    '<svg width="28" height="28" viewBox="0 0 28 28" fill="none" '
-    'xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
-    "<defs>"
-    '<linearGradient id="safemixGeminiGrad" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">'
-    '<stop offset="0%" stop-color="#4285F4"/>'
-    '<stop offset="100%" stop-color="#8B5CF6"/>'
-    "</linearGradient>"
-    "</defs>"
-    '<path d="M14 2.5C15.1 9.1 18.9 12.9 25.5 14C18.9 15.1 15.1 18.9 14 25.5'
-    'C12.9 18.9 9.1 15.1 2.5 14C9.1 12.9 12.9 9.1 14 2.5Z" '
-    'fill="url(#safemixGeminiGrad)"/>'
-    "</svg>"
+    '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24">'
+    '<defs><linearGradient id="gGem" x1="0" y1="0" x2="24" y2="24" '
+    'gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#4285F4"/>'
+    '<stop offset="100%" stop-color="#8B5CF6"/></linearGradient></defs>'
+    '<path fill="url(#gGem)" d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68'
+    "q.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93"
+    "a12.3 12.3 0 0 1-3.81-2.58a12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0"
+    "q0 2.49-.96 4.68q-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58"
+    'Q2.49 12 0 12q2.49 0 4.68.96q2.19.93 3.81 2.55t2.55 3.81"/></svg>'
 )
-
-LANGUAGE_OPTIONS: dict[str, str] = {
-    "Auto": "auto",
-    "English": "en",
-    "اردو": "ur",
-    "Roman Urdu": "roman_ur",
-}
 
 HISTORY_SOURCE_LABELS: dict[str, str] = {
     "manual": "Manual",
@@ -1431,148 +1436,96 @@ def _render_ask_assistant_tab(
     assistant: SafeMixAssistant,
     user: UserProfile | None,
 ) -> None:
-    """Tab 2: Grounded bilingual (English, RTL Urdu, Roman Urdu) clinical assistant."""
+    """Tab 2: ChatGPT-style grounded multilingual clinical assistant."""
     active_drugs = list(st.session_state.get("selected_drugs", []))
+    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
 
-    lang_col, clear_col = st.columns([3.2, 1.0], vertical_alignment="center")
-    with lang_col:
-        lang_label = st.segmented_control(
-            "Assistant language",
-            options=list(LANGUAGE_OPTIONS.keys()),
-            default="Auto",
-            required=True,
-            key="assistant_lang_label",
-            label_visibility="collapsed",
-        )
-    with clear_col:
-        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
-            if st.button(
-                "Clear chat",
-                icon=":material/delete_sweep:",
-                key="clear_chat_btn",
-                disabled=len(st.session_state.get("chat_messages", [])) == 0,
-            ):
-                _clear_chat_history(store, user)
-                st.toast("Chat history cleared.", icon=":material/check_circle:")
-                st.rerun()
+    if messages or active_drugs:
+        ctx_col, new_col = st.columns([3.0, 1.0], vertical_alignment="center")
+        with ctx_col:
+            if active_drugs:
+                st.caption(f"Medicines in context: {', '.join(active_drugs)}")
+        with new_col:
+            if messages:
+                with st.container(
+                    horizontal=True,
+                    horizontal_alignment="right",
+                    vertical_alignment="center",
+                ):
+                    if st.button(
+                        "New chat",
+                        icon=":material/edit_square:",
+                        key="new_chat_btn",
+                    ):
+                        _clear_chat_history(store, user)
+                        st.rerun()
 
-    lang_pref = LANGUAGE_OPTIONS.get(str(lang_label), "auto")
-
-    if active_drugs:
-        st.caption(f"Current medicines in context: {', '.join(active_drugs)}")
-
-    # 3 one-tap starter buttons in a horizontal row
-    s1, s2, s3 = st.columns(3)
     starter_prompt: str | None = None
-    starter_lang = lang_pref
-    with s1:
-        if st.button(
-            "Check my medicines",
-            icon=":material/medication:",
-            width="stretch",
-            key="starter_check_current",
-        ):
-            starter_prompt = (
-                f"Please check my current medicines ({', '.join(active_drugs)}) and explain "
-                "any risks simply."
-                if active_drugs
-                else "Please check my current medicines and explain how to stay safe."
-            )
-    with s2:
-        if st.button(
-            "Roman Urdu",
-            icon=":material/chat:",
-            width="stretch",
-            key="starter_roman_ur",
-        ):
-            starter_prompt = (
-                f"Meri dawaiyan ({', '.join(active_drugs)}) check karein aur Roman Urdu mein "
-                "aasan alfaaz mein samjhayein."
-                if active_drugs
-                else "Meri dawaiyon ke baare mein Roman Urdu mein samjhayein."
-            )
-            starter_lang = "roman_ur"
-    with s3:
-        if st.button(
-            "اردو میں بتائیں",
-            icon=":material/chat:",
-            width="stretch",
-            key="starter_urdu",
-        ):
-            starter_prompt = (
-                f"میری دوائیوں ({'، '.join(active_drugs)}) کے باہمی اثرات اردو میں آسان الفاظ میں بتائیں۔"
-                if active_drugs
-                else "میری دوائیوں کے باہمی اثرات اردو میں بتائیں۔"
-            )
-            starter_lang = "ur"
-
-    # Optional compact expander to attach a prescription photo directly to chat
-    with st.expander(
-        "Attach prescription photo to chat",
-        expanded=False,
-        icon=":material/photo_camera:",
-    ):
-        st.caption("PNG, JPG, or WEBP up to 5 MB. Compressed in memory and never stored.")
-        chat_img = st.file_uploader(
-            "Upload prescription photo",
-            type=["png", "jpg", "jpeg", "webp"],
-            key="chat_rx_uploader",
+    if not messages:
+        st.html(
+            """
+            <div style="text-align:center;padding:2.25rem 0 1.25rem 0;">
+              <h2 style="margin:0 0 0.45rem 0;font-size:1.65rem;font-weight:600;
+                         letter-spacing:-0.015em;">How can I help with your medicines?</h2>
+              <p style="margin:0;opacity:0.74;font-size:0.96rem;">
+                Ask about interactions, safer options, or attach a prescription photo
+                — in English, Urdu, or Roman Urdu.
+              </p>
+            </div>
+            """
         )
-        if chat_img is not None and st.button(
-            "Scan & ask assistant",
-            type="primary",
-            icon=":material/photo_camera:",
-            key="chat_scan_ask_btn",
-        ):
-            with st.spinner("Reading prescription photo and verifying with SafeMix Engine..."):
-                scan = assistant.extract_medicines_from_image(chat_img.getvalue())
-                if scan.matched_drugs:
-                    scan_drugs = list(scan.matched_drugs[:5])
-                    photo_prompt = (
-                        f"I scanned my prescription photo and found: {', '.join(scan_drugs)}. "
-                        "Are these safe to take together?"
-                    )
-                    _execute_chat_turn(
-                        assistant=assistant,
-                        store=store,
-                        user=user,
-                        prompt_text=photo_prompt,
-                        active_drugs=scan_drugs,
-                        language_pref=lang_pref,
-                    )
-                    st.rerun()
-                elif scan.provider_used == "rejected":
-                    st.error(
-                        scan.notes
-                        or "Image was rejected. Please upload a valid PNG, JPG, or WEBP under 5 MB.",
-                        icon=":material/error:",
-                    )
-                else:
-                    st.warning(
-                        scan.notes or "No recognized medicines found in that photo.",
-                        icon=":material/warning:",
-                    )
+        s1, s2, s3 = st.columns(3)
+        with s1:
+            if st.button(
+                "Check my medicines",
+                icon=":material/medication:",
+                width="stretch",
+                key="starter_check_current",
+            ):
+                starter_prompt = (
+                    f"Please check my current medicines ({', '.join(active_drugs)}) and explain "
+                    "any risks simply."
+                    if active_drugs
+                    else "Please check my current medicines and explain how to stay safe."
+                )
+        with s2:
+            if st.button(
+                "Find a safer option",
+                icon=":material/swap_horiz:",
+                width="stretch",
+                key="starter_safer_option",
+            ):
+                starter_prompt = (
+                    f"Are there safer alternatives for my current medicines "
+                    f"({', '.join(active_drugs)})?"
+                    if active_drugs
+                    else "How can I find a safer alternative when two medicines interact?"
+                )
+        with s3:
+            if st.button(
+                "Explain side effects simply",
+                icon=":material/info:",
+                width="stretch",
+                key="starter_side_effects",
+            ):
+                starter_prompt = (
+                    f"Explain the main risks and side effects of {', '.join(active_drugs)} "
+                    "in simple, easy-to-follow words."
+                    if active_drugs
+                    else "Explain common medicine interaction warning signs in simple words."
+                )
 
     if starter_prompt is not None:
-        with st.spinner("Verifying with SafeMix Engine..."):
+        with st.spinner("Checking with SafeMix..."):
             _execute_chat_turn(
                 assistant=assistant,
                 store=store,
                 user=user,
                 prompt_text=starter_prompt,
                 active_drugs=active_drugs,
-                language_pref=starter_lang,
+                language_pref="auto",
             )
         st.rerun()
-
-    # Render chat history
-    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
-    if not messages:
-        st.info(
-            "Ask any question about your medicines in English, Urdu (اردو), or Roman Urdu. "
-            "Every safety answer is verified by the SafeMix clinical engine first.",
-            icon=":material/chat:",
-        )
 
     for idx, msg in enumerate(messages):
         role = str(msg.get("role", "assistant"))
@@ -1583,13 +1536,6 @@ def _render_ask_assistant_tab(
                 _render_rtl_urdu_html(content)
             else:
                 st.markdown(content)
-
-            if role == "assistant" and msg.get("engine_verified"):
-                latency_ms = float(msg.get("engine_latency_ms", 0.0))
-                provider = str(msg.get("provider_used", "SafeMix"))
-                st.caption(
-                    f"Verified by SafeMix Engine (DDInter + Hybrid ML · {latency_ms:.0f} ms · {provider})"
-                )
 
             if role == "assistant" and msg.get("injection_blocked"):
                 st.caption("Safety guardrail active — verified SafeMix clinical verdict enforced.")
@@ -1612,23 +1558,79 @@ def _render_ask_assistant_tab(
                         key_prefix=f"chat_{idx}",
                     )
 
-    user_prompt = st.chat_input(
-        "Ask in English, Urdu, or Roman Urdu (e.g., Kya main Panadol aur Disprin saath le sakta hoon?)"
+    prompt = st.chat_input(
+        "Message SafeMix...",
+        accept_file=True,
+        file_type=["png", "jpg", "jpeg", "webp"],
+        key="assistant_chat_input",
     )
-    if user_prompt:
-        with st.spinner("Verifying with SafeMix Engine..."):
-            _execute_chat_turn(
-                assistant=assistant,
-                store=store,
-                user=user,
-                prompt_text=user_prompt,
-                active_drugs=active_drugs,
-                language_pref=lang_pref,
-            )
-        st.rerun()
+    if prompt is not None:
+        text = str(getattr(prompt, "text", "") or "").strip()
+        files = list(getattr(prompt, "files", None) or [])
+        if files:
+            uploaded = files[0]
+            with st.spinner("Reading prescription photo and checking with SafeMix..."):
+                scan = assistant.extract_medicines_from_image(uploaded.getvalue())
+            if scan.provider_used == "rejected":
+                st.error(
+                    scan.notes
+                    or "Image was rejected. Please upload a valid PNG, JPG, or WEBP under 5 MB.",
+                    icon=":material/error:",
+                )
+            elif scan.matched_drugs:
+                scan_drugs = list(scan.matched_drugs[:5])
+                turn_prompt = (
+                    text
+                    if text
+                    else (
+                        f"I attached a prescription photo and found: {', '.join(scan_drugs)}. "
+                        "Are these safe to take together?"
+                    )
+                )
+                with st.spinner("Checking with SafeMix..."):
+                    _execute_chat_turn(
+                        assistant=assistant,
+                        store=store,
+                        user=user,
+                        prompt_text=turn_prompt,
+                        active_drugs=scan_drugs,
+                        language_pref="auto",
+                    )
+                st.rerun()
+            elif text:
+                st.warning(
+                    scan.notes or "No recognized medicines found in that photo.",
+                    icon=":material/warning:",
+                )
+                with st.spinner("Checking with SafeMix..."):
+                    _execute_chat_turn(
+                        assistant=assistant,
+                        store=store,
+                        user=user,
+                        prompt_text=text,
+                        active_drugs=active_drugs,
+                        language_pref="auto",
+                    )
+                st.rerun()
+            else:
+                st.warning(
+                    scan.notes or "No recognized medicines found in that photo.",
+                    icon=":material/warning:",
+                )
+        elif text:
+            with st.spinner("Checking with SafeMix..."):
+                _execute_chat_turn(
+                    assistant=assistant,
+                    store=store,
+                    user=user,
+                    prompt_text=text,
+                    active_drugs=active_drugs,
+                    language_pref="auto",
+                )
+            st.rerun()
 
 
-@st.dialog("SafeMix Assistant — English / اردو / Roman Urdu", width="large")
+@st.dialog("SafeMix Assistant", width="large")
 def _render_quick_chat_dialog(
     store: SafeMixStore,
     assistant: SafeMixAssistant,
@@ -1636,117 +1638,106 @@ def _render_quick_chat_dialog(
 ) -> None:
     """Quick-chat modal launched from the floating bottom-right SafeMix button."""
     active_drugs = list(st.session_state.get("selected_drugs", []))
-
-    lang_label = st.segmented_control(
-        "Language",
-        options=list(LANGUAGE_OPTIONS.keys()),
-        default="Auto",
-        required=True,
-        key="quick_chat_lang",
-        label_visibility="collapsed",
-    )
-    lang_pref = LANGUAGE_OPTIONS.get(str(lang_label), "auto")
+    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
 
     if active_drugs:
-        st.caption(f"Current medicines in context: {', '.join(active_drugs)}")
+        st.caption(f"Medicines in context: {', '.join(active_drugs)}")
 
-    q1, q2, q3 = st.columns(3)
     quick_prompt: str | None = None
-    quick_lang = lang_pref
-    with q1:
-        if st.button(
-            "Check my medicines",
-            icon=":material/medication:",
-            width="stretch",
-            key="quick_starter_check",
-        ):
-            quick_prompt = (
-                f"Please check my current medicines ({', '.join(active_drugs)}) and explain "
-                "any risks simply."
-                if active_drugs
-                else "Please check my current medicines and explain how to stay safe."
+    with st.container(height=340):
+        if not messages:
+            st.html(
+                """
+                <div style="text-align:center;padding:1.25rem 0 0.75rem 0;">
+                  <h3 style="margin:0 0 0.35rem 0;font-size:1.25rem;font-weight:600;">
+                    How can I help with your medicines?
+                  </h3>
+                  <p style="margin:0;opacity:0.74;font-size:0.9rem;">
+                    Ask in English, Urdu, or Roman Urdu.
+                  </p>
+                </div>
+                """
             )
-    with q2:
-        if st.button(
-            "Roman Urdu",
-            icon=":material/chat:",
-            width="stretch",
-            key="quick_starter_roman",
-        ):
-            quick_prompt = (
-                f"Meri dawaiyan ({', '.join(active_drugs)}) check karein aur Roman Urdu mein "
-                "aasan alfaaz mein samjhayein."
-                if active_drugs
-                else "Meri dawaiyon ke baare mein Roman Urdu mein samjhayein."
-            )
-            quick_lang = "roman_ur"
-    with q3:
-        if st.button(
-            "اردو میں بتائیں",
-            icon=":material/chat:",
-            width="stretch",
-            key="quick_starter_urdu",
-        ):
-            quick_prompt = (
-                f"میری دوائیوں ({'، '.join(active_drugs)}) کے باہمی اثرات اردو میں آسان الفاظ میں بتائیں۔"
-                if active_drugs
-                else "میری دوائیوں کے باہمی اثرات اردو میں بتائیں۔"
-            )
-            quick_lang = "ur"
+            q1, q2, q3 = st.columns(3)
+            with q1:
+                if st.button(
+                    "Check my medicines",
+                    icon=":material/medication:",
+                    width="stretch",
+                    key="quick_starter_check",
+                ):
+                    quick_prompt = (
+                        f"Please check my current medicines ({', '.join(active_drugs)}) and "
+                        "explain any risks simply."
+                        if active_drugs
+                        else "Please check my current medicines and explain how to stay safe."
+                    )
+            with q2:
+                if st.button(
+                    "Find a safer option",
+                    icon=":material/swap_horiz:",
+                    width="stretch",
+                    key="quick_starter_safer",
+                ):
+                    quick_prompt = (
+                        f"Are there safer alternatives for my current medicines "
+                        f"({', '.join(active_drugs)})?"
+                        if active_drugs
+                        else "How can I find a safer alternative when two medicines interact?"
+                    )
+            with q3:
+                if st.button(
+                    "Explain side effects simply",
+                    icon=":material/info:",
+                    width="stretch",
+                    key="quick_starter_effects",
+                ):
+                    quick_prompt = (
+                        f"Explain the main risks and side effects of {', '.join(active_drugs)} "
+                        "in simple, easy-to-follow words."
+                        if active_drugs
+                        else "Explain common medicine interaction warning signs in simple words."
+                    )
+        else:
+            for msg in messages[-12:]:
+                role = str(msg.get("role", "assistant"))
+                content = str(msg.get("content", ""))
+                is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
+                with st.chat_message(role):
+                    if is_rtl:
+                        _render_rtl_urdu_html(content)
+                    else:
+                        st.markdown(content)
+                    if role == "assistant" and msg.get("injection_blocked"):
+                        st.caption(
+                            "Safety guardrail active — verified SafeMix clinical verdict enforced."
+                        )
 
     if quick_prompt is not None:
-        with st.spinner("Verifying with SafeMix Engine..."):
+        with st.spinner("Checking with SafeMix..."):
             _execute_chat_turn(
                 assistant=assistant,
                 store=store,
                 user=user,
                 prompt_text=quick_prompt,
                 active_drugs=active_drugs,
-                language_pref=quick_lang,
+                language_pref="auto",
             )
         st.rerun(scope="fragment")
 
-    messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
-    with st.container(height=320):
-        if not messages:
-            st.info(
-                "Ask about your medicines in English, Urdu (اردو), or Roman Urdu. "
-                "Replies are grounded in the SafeMix clinical engine.",
-                icon=":material/chat:",
-            )
-        for msg in messages[-12:]:
-            role = str(msg.get("role", "assistant"))
-            content = str(msg.get("content", ""))
-            is_rtl = bool(msg.get("is_rtl_urdu") or contains_urdu_script(content))
-            with st.chat_message(role):
-                if is_rtl:
-                    _render_rtl_urdu_html(content)
-                else:
-                    st.markdown(content)
-                if role == "assistant" and msg.get("engine_verified"):
-                    st.badge(
-                        "Verified by SafeMix Engine",
-                        color="green",
-                        icon=":material/verified:",
-                    )
-                if role == "assistant" and msg.get("injection_blocked"):
-                    st.caption(
-                        "Safety guardrail active — verified SafeMix clinical verdict enforced."
-                    )
-
     dialog_prompt = st.chat_input(
-        "Ask in English, Urdu, or Roman Urdu...",
+        "Message SafeMix...",
         key="quick_chat_input",
     )
     if dialog_prompt:
-        with st.spinner("Verifying with SafeMix Engine..."):
+        with st.spinner("Checking with SafeMix..."):
             _execute_chat_turn(
                 assistant=assistant,
                 store=store,
                 user=user,
                 prompt_text=dialog_prompt,
                 active_drugs=active_drugs,
-                language_pref=lang_pref,
+                language_pref="auto",
             )
         st.rerun(scope="fragment")
 
@@ -1758,11 +1749,10 @@ def _render_quick_chat_dialog(
         ):
             st.session_state["_pending_tab"] = "Ask Assistant"
             st.rerun()
-        if st.button(
-            "Clear chat",
-            icon=":material/delete_sweep:",
-            key="quick_clear_chat_btn",
-            disabled=len(messages) == 0,
+        if messages and st.button(
+            "New chat",
+            icon=":material/edit_square:",
+            key="quick_new_chat_btn",
         ):
             _clear_chat_history(store, user)
             st.rerun(scope="fragment")
@@ -1835,10 +1825,16 @@ def _render_my_history_tab(
         with st.container(border=True):
             st.subheader("Keep track of your medicines")
             st.markdown(
-                "**Sign in or Create an account** from the top-right **Account** menu to save "
-                "your daily medicines, review past safety checks, download summaries for your "
-                "doctor, and sync with Claude, ChatGPT, or Gemini."
+                "Sign in to save your daily medicines, review past safety checks, download "
+                "summaries for your doctor, and sync with Claude, ChatGPT, or Gemini."
             )
+            if st.button(
+                "Sign in",
+                type="primary",
+                icon=":material/login:",
+                key="history_signin_btn",
+            ):
+                st.switch_page(st.session_state["_pages"]["login"])
         return
 
     # 1. My Saved Medicines
@@ -2446,10 +2442,17 @@ def _render_ai_connector_tab(
             st.caption("No AI apps connected yet. Create a Connect Key above to sync your account.")
     else:
         st.info(
-            "Sign in from the top-right Account menu to sync your saved medicines, check history, "
+            "Sign in to sync your saved medicines, check history, "
             "and chat memory with Claude, ChatGPT, or Gemini.",
             icon=":material/person:",
         )
+        if st.button(
+            "Sign in",
+            type="primary",
+            icon=":material/login:",
+            key="connector_signin_btn",
+        ):
+            st.switch_page(st.session_state["_pages"]["login"])
 
     st.divider()
 
@@ -2626,17 +2629,61 @@ def _render_ai_connector_tab(
 
 
 # ---------------------------------------------------------------------------
-# Account & Settings Popover
+# Account, Theme & Auth Pages (/login, /signup)
 # ---------------------------------------------------------------------------
 
 
-def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> None:
-    """Render the top-right Account & Theme popover."""
-    label = user.display_name.split()[0] if user is not None else "Account"
-    with st.popover(label, icon=":material/person:"):
-        if user is not None:
+def _init_theme_state() -> None:
+    """Initialize ui_theme_mode from URL query params if not yet set."""
+    qp_theme = st.query_params.get("theme", "system")
+    initial_mode = "Light" if str(qp_theme).lower() == "light" else "System"
+    if "ui_theme_mode" not in st.session_state:
+        st.session_state["ui_theme_mode"] = initial_mode
+
+
+def _sync_theme_storage() -> None:
+    """Sync theme with Streamlit's localStorage key (session token in ?s= survives reload)."""
+    target_theme = "Light" if st.session_state.get("ui_theme_mode") == "Light" else "System"
+    st.html(
+        f"""
+        <script>
+          (function() {{
+            try {{
+              const k = "stActiveTheme-/-v2", d = JSON.stringify({json.dumps(target_theme)});
+              if (window.localStorage.getItem(k) !== d) {{ window.localStorage.setItem(k, d); window.location.reload(); }}
+            }} catch (e) {{}}
+          }})();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+
+
+def _render_theme_selector() -> None:
+    """Render the System | Light theme switcher and disclaimer inside a popover."""
+    st.caption("Appearance")
+    st.segmented_control(
+        "Theme",
+        options=["System", "Light"],
+        required=True,
+        key="ui_theme_mode",
+        on_change=_on_theme_change,
+        label_visibility="collapsed",
+    )
+    st.divider()
+    st.caption(DISCLAIMER_TEXT)
+
+
+def _render_header_account_controls(user: UserProfile | None) -> None:
+    """Render top-right Sign in + theme popover (logged out) or user popover (logged in)."""
+    if user is not None:
+        first_name = user.display_name.split()[0]
+        with st.popover(first_name, icon=":material/person:"):
             st.markdown(f"**{user.display_name}**")
             st.caption(f"@{user.username}")
+            st.divider()
+            _render_theme_selector()
+            st.divider()
             if st.button(
                 "Sign out",
                 icon=":material/logout:",
@@ -2645,73 +2692,157 @@ def _render_account_popover(store: SafeMixStore, user: UserProfile | None) -> No
             ):
                 _logout_user()
                 st.rerun()
-        else:
-            signin_tab, signup_tab = st.tabs(["Sign in", "Create account"])
-            with signin_tab:
-                with st.form("signin_form", clear_on_submit=False):
-                    u_name = st.text_input("Username", key="signin_username")
-                    u_pass = st.text_input("Password", type="password", key="signin_password")
-                    submitted = st.form_submit_button("Sign in", width="stretch")
-                if submitted:
-                    authed = store.authenticate_user(u_name, u_pass)
-                    if authed is None:
-                        st.error("Invalid username or password.")
-                    else:
-                        _login_user(store, authed)
-                        st.toast(
-                            f"Welcome back, {authed.display_name}.",
-                            icon=":material/check_circle:",
-                        )
-                        st.rerun()
-            with signup_tab:
-                with st.form("signup_form", clear_on_submit=False):
-                    new_user = st.text_input("Username", placeholder="e.g., sara_k")
-                    new_name = st.text_input("Display name", placeholder="e.g., Sara Khan")
-                    new_pass = st.text_input(
-                        "Password (6–64 chars)",
-                        type="password",
-                    )
-                    created_btn = st.form_submit_button("Create account", width="stretch")
-                if created_btn:
-                    try:
-                        created = store.create_user(new_user, new_name, new_pass)
-                        _login_user(store, created)
-                        st.toast(
-                            f"Account created for {created.display_name}.",
-                            icon=":material/check_circle:",
-                        )
-                        st.rerun()
-                    except ValueError as exc:
-                        st.error(str(exc))
+    else:
+        if st.button(
+            "Sign in",
+            icon=":material/login:",
+            key="header_signin_btn",
+        ):
+            st.switch_page(st.session_state["_pages"]["login"])
+        with st.popover("", icon=":material/contrast:", help="Appearance"):
+            _render_theme_selector()
 
-        st.divider()
-        st.caption("Appearance")
-        st.segmented_control(
-            "Theme",
-            options=["System", "Light"],
-            required=True,
-            key="ui_theme_mode",
-            on_change=_on_theme_change,
-            label_visibility="collapsed",
-        )
-        st.divider()
-        st.caption(DISCLAIMER_TEXT)
+
+def _render_login_page() -> None:
+    """Dedicated /login page with centered clinical auth card."""
+    store = load_store()
+    _init_theme_state()
+    _sync_theme_storage()
+    pages = st.session_state["_pages"]
+
+    if _rehydrate_session(store) is not None:
+        st.switch_page(pages["main"])
+
+    _, center, _ = st.columns([1, 2.2, 1])
+    with center:
+        with st.container(border=True):
+            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 32)
+            st.html(
+                f"""
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                  {logo_img}
+                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.45rem;
+                               font-weight:700;letter-spacing:-0.02em;">Sign in to SafeMix</span>
+                </div>
+                <p style="margin:0 0 12px 0;opacity:0.74;font-size:0.92rem;">
+                  Save your medicines, check history, and sync with your AI apps.
+                </p>
+                """
+            )
+            with st.form("login_page_form", clear_on_submit=False):
+                u_name = st.text_input("Username", key="login_page_username")
+                u_pass = st.text_input("Password", type="password", key="login_page_password")
+                submitted = st.form_submit_button(
+                    "Sign in",
+                    type="primary",
+                    width="stretch",
+                )
+            if submitted:
+                authed = store.authenticate_user(u_name, u_pass)
+                if authed is None:
+                    st.error("Invalid username or password.", icon=":material/error:")
+                else:
+                    _login_user(store, authed)
+                    st.switch_page(pages["main"])
+
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button(
+                    "Create an account",
+                    width="stretch",
+                    key="login_to_signup_btn",
+                ):
+                    st.switch_page(pages["signup"])
+            with b2:
+                if st.button(
+                    "Back to SafeMix",
+                    icon=":material/arrow_back:",
+                    width="stretch",
+                    key="login_to_main_btn",
+                ):
+                    st.switch_page(pages["main"])
+
+
+def _render_signup_page() -> None:
+    """Dedicated /signup page with centered clinical registration card."""
+    store = load_store()
+    _init_theme_state()
+    _sync_theme_storage()
+    pages = st.session_state["_pages"]
+
+    if _rehydrate_session(store) is not None:
+        st.switch_page(pages["main"])
+
+    _, center, _ = st.columns([1, 2.2, 1])
+    with center:
+        with st.container(border=True):
+            logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 32)
+            st.html(
+                f"""
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+                  {logo_img}
+                  <span style="font-family:'IBM Plex Sans',sans-serif;font-size:1.45rem;
+                               font-weight:700;letter-spacing:-0.02em;">Create your SafeMix account</span>
+                </div>
+                <p style="margin:0 0 12px 0;opacity:0.74;font-size:0.92rem;">
+                  Save your medicines, check history, and sync with your AI apps.
+                </p>
+                """
+            )
+            with st.form("signup_page_form", clear_on_submit=False):
+                new_name = st.text_input(
+                    "Display name",
+                    placeholder="e.g., Sara Khan",
+                    key="signup_page_display_name",
+                )
+                new_user = st.text_input(
+                    "Username",
+                    placeholder="e.g., sara_k",
+                    key="signup_page_username",
+                )
+                new_pass = st.text_input(
+                    "Password (6–64 chars)",
+                    type="password",
+                    key="signup_page_password",
+                )
+                created_btn = st.form_submit_button(
+                    "Create account",
+                    type="primary",
+                    width="stretch",
+                )
+            if created_btn:
+                try:
+                    created = store.create_user(new_user, new_name, new_pass)
+                    _login_user(store, created)
+                    st.switch_page(pages["main"])
+                except ValueError as exc:
+                    st.error(str(exc), icon=":material/error:")
+
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button(
+                    "Already have an account? Sign in",
+                    width="stretch",
+                    key="signup_to_login_btn",
+                ):
+                    st.switch_page(pages["login"])
+            with b2:
+                if st.button(
+                    "Back to SafeMix",
+                    icon=":material/arrow_back:",
+                    width="stretch",
+                    key="signup_to_main_btn",
+                ):
+                    st.switch_page(pages["main"])
 
 
 # ---------------------------------------------------------------------------
-# Main Entrypoint
+# Main Application Page & Router Entrypoint
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    """Entry point for the SafeMix v6 Streamlit clinical medication safety app."""
-    st.set_page_config(
-        page_title="SafeMix — Medication Safety",
-        page_icon=":material/medication:",
-        layout="centered",
-        initial_sidebar_state="collapsed",
-    )
-
+def _render_main_app() -> None:
+    """Primary SafeMix application page at URL `/`."""
     engine = load_engine()
     store = load_store()
     assistant = load_assistant()
@@ -2719,6 +2850,7 @@ def main() -> None:
 
     user = _rehydrate_session(store)
     _ensure_chat_history_loaded(store, user)
+    _init_theme_state()
 
     # Apply deferred programmatic navigation / drug-list updates before instantiating widgets
     if "_pending_drugs" in st.session_state:
@@ -2747,12 +2879,7 @@ def main() -> None:
     if "clinician_mode" not in st.session_state:
         st.session_state["clinician_mode"] = False
 
-    qp_theme = st.query_params.get("theme", "system")
-    initial_mode = "Light" if str(qp_theme).lower() == "light" else "System"
-    if "ui_theme_mode" not in st.session_state:
-        st.session_state["ui_theme_mode"] = initial_mode
-
-    # Decluttered top bar (3 items: SafeMix SVG logo + title, Doctor/Viva toggle, Account popover)
+    # Decluttered top bar (SafeMix SVG logo + title, Doctor/Viva toggle, Sign in / User controls)
     left, right = st.columns([1.8, 3.2], vertical_alignment="center")
     with left:
         logo_img = _svg_img(_SAFEMIX_LOGO_SVG, "SafeMix", 30)
@@ -2768,23 +2895,9 @@ def main() -> None:
     with right:
         with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
             clinician_mode = st.toggle("Doctor / Viva", key="clinician_mode")
-            _render_account_popover(store, user)
+            _render_header_account_controls(user)
 
-    # Sync theme with Streamlit's localStorage key (session token in ?s= survives reload)
-    target_theme = "Light" if st.session_state["ui_theme_mode"] == "Light" else "System"
-    st.html(
-        f"""
-        <script>
-          (function() {{
-            try {{
-              const k = "stActiveTheme-/-v2", d = JSON.stringify({json.dumps(target_theme)});
-              if (window.localStorage.getItem(k) !== d) {{ window.localStorage.setItem(k, d); window.location.reload(); }}
-            }} catch (e) {{}}
-          }})();
-        </script>
-        """,
-        unsafe_allow_javascript=True,
-    )
+    _sync_theme_storage()
 
     # Programmatic navigation bar (safe reset if switching off Doctor/Viva mode)
     nav_options = list(CLINICIAN_TABS if clinician_mode else PATIENT_TABS)
@@ -2833,6 +2946,26 @@ def main() -> None:
 
     if active_tab != "Ask Assistant":
         _render_floating_chat_fab(store=store, assistant=assistant, user=user)
+
+
+def main() -> None:
+    """Entry point for the SafeMix v6 Streamlit multi-page router."""
+    st.set_page_config(
+        page_title="SafeMix — Medication Safety",
+        page_icon=":material/medication:",
+        layout="centered",
+        initial_sidebar_state="collapsed",
+    )
+    main_page = st.Page(_render_main_app, title="SafeMix", url_path="", default=True)
+    login_page = st.Page(_render_login_page, title="Sign in — SafeMix", url_path="login")
+    signup_page = st.Page(_render_signup_page, title="Create account — SafeMix", url_path="signup")
+    st.session_state["_pages"] = {
+        "main": main_page,
+        "login": login_page,
+        "signup": signup_page,
+    }
+    nav = st.navigation([main_page, login_page, signup_page], position="hidden")
+    nav.run()
 
 
 if __name__ == "__main__":
