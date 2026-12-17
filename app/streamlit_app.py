@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sys
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -184,12 +185,18 @@ _SEVERITY_RANK: dict[str, int] = {"Major": 3, "Moderate": 2, "Minor": 1, "None":
 
 
 def _read_secret(key: str) -> str:
-    """Safely read a configuration secret from st.secrets or os.environ."""
+    """Safely read a configuration secret from st.secrets (top-level or 1-level section) or os.environ."""
     try:
         if key in st.secrets:
             val = st.secrets[key]
             if val is not None:
                 return str(val).strip()
+        for section_key in st.secrets:
+            section_val = st.secrets[section_key]
+            if isinstance(section_val, Mapping) and key in section_val:
+                nested = section_val[key]
+                if nested is not None:
+                    return str(nested).strip()
     except Exception:
         pass
     return os.environ.get(key, "").strip()
@@ -209,9 +216,8 @@ def load_store() -> SafeMixStore:
     return SafeMixStore(database_url=database_url, session_secret=session_secret)
 
 
-@st.cache_resource(show_spinner=False)
 def load_assistant() -> SafeMixAssistant:
-    """Initialize and cache the grounded multilingual assistant with configured providers."""
+    """Initialize the grounded multilingual assistant with live configured providers."""
     secret_keys = (
         "GROQ_API_KEY",
         "OPENROUTER_API_KEY",
@@ -220,7 +226,7 @@ def load_assistant() -> SafeMixAssistant:
         "OPENAI_MODEL",
         "OPENAI_VISION_MODEL",
     )
-    creds = {k: _read_secret(k) for k in secret_keys if _read_secret(k)}
+    creds = {k: v for k in secret_keys if (v := _read_secret(k))}
     return SafeMixAssistant(
         engine=load_engine(),
         providers=build_default_providers(creds),
