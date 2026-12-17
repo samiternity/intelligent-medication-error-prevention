@@ -401,7 +401,7 @@ class TestBrandAliasResolution:
         assert resolve_brand_alias("UnknownDrug") == "UnknownDrug"
 
     def test_generic_to_brands_reverse_mapping_sorted_title_case(self) -> None:
-        assert GENERIC_TO_BRANDS["ibuprofen"] == ("Advil", "Motrin")
+        assert GENERIC_TO_BRANDS["ibuprofen"] == ("Advil", "Brufen", "Motrin")
         assert GENERIC_TO_BRANDS["warfarin"] == ("Coumadin", "Jantoven")
         assert len(BRAND_TO_GENERIC_ALIASES) >= 50
 

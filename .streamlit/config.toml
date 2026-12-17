@@ -8,10 +8,10 @@ buttonRadius = "8px"
 font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
 headingFont = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@600;700&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
-baseFontSize = 14
+baseFontSize = 16
 baseFontWeight = 400
 codeFontSize = "13px"
-headingFontSizes = ["26px", "20px", "16px", "15px", "14px", "12px"]
+headingFontSizes = ["28px", "22px", "18px", "16px", "15px", "13px"]
 headingFontWeights = [700, 600, 600, 500, 500, 500]
 metricValueFontSize = "1.65rem"
 metricValueFontWeight = 700

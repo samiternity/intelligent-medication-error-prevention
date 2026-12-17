@@ -30,3 +30,6 @@ artifacts/kaggle_tmp/
 *.tmp
 .DS_Store
 .env
+
+# Local SQLite fallback database
+data/*.db
