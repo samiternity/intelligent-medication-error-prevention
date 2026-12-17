@@ -1726,17 +1726,24 @@ def _render_quick_chat_dialog(
           [data-testid="stDialog"] div[role="dialog"] {
             width: min(920px, 94vw) !important;
             max-width: 94vw !important;
+            max-height: 90vh !important;
+            margin-top: 2.5vh !important;
+            margin-bottom: 2.5vh !important;
           }
           [data-testid="stDialog"] button[aria-label="Close"] {
             width: 36px !important;
             height: 36px !important;
             border-radius: 999px !important;
-            border: 1px solid rgba(128, 128, 128, 0.28) !important;
-            opacity: 0.9 !important;
+            border: 1px solid rgba(128, 128, 128, 0.34) !important;
+            opacity: 0.92 !important;
           }
           [data-testid="stDialog"] button[aria-label="Close"]:hover {
-            background: rgba(128, 128, 128, 0.14) !important;
+            background: rgba(128, 128, 128, 0.16) !important;
             opacity: 1 !important;
+          }
+          .st-key-quick_chat_scroll_box {
+            height: min(480px, calc(88vh - 230px)) !important;
+            max-height: min(480px, calc(88vh - 230px)) !important;
           }
         </style>
         """
@@ -1745,15 +1752,19 @@ def _render_quick_chat_dialog(
     active_drugs = list(st.session_state.get("selected_drugs", []))
     messages: list[dict[str, Any]] = st.session_state.get("chat_messages", [])
 
-    hdr_left, hdr_right = st.columns([2.6, 1.4], vertical_alignment="center")
+    hdr_left, hdr_right = st.columns([3.0, 1.0], vertical_alignment="center")
     with hdr_left:
         if active_drugs:
             st.caption(f"Medicines in context: {', '.join(active_drugs)}")
         else:
             st.caption("Grounded clinical chat · English, اردو, Roman Urdu")
     with hdr_right:
-        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
-            if messages:
+        if messages:
+            with st.container(
+                horizontal=True,
+                horizontal_alignment="right",
+                vertical_alignment="center",
+            ):
                 if st.button(
                     "New chat",
                     icon=":material/edit_square:",
@@ -1761,15 +1772,9 @@ def _render_quick_chat_dialog(
                 ):
                     _clear_chat_history(store, user)
                     st.rerun(scope="fragment")
-            if st.button(
-                "Close",
-                icon=":material/close:",
-                key="quick_close_chat_btn",
-            ):
-                st.rerun()
 
     quick_prompt: str | None = None
-    with st.container(height=520, border=False):
+    with st.container(height=360, border=False, key="quick_chat_scroll_box"):
         if not messages:
             st.html(
                 """
