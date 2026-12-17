@@ -90,6 +90,15 @@ export default {
     for (const [k, v] of Object.entries(CORS_HEADERS)) {
       outHeaders.set(k, v);
     }
+    if (path === "/oauth/authorize" && upstreamResp.status === 200) {
+      outHeaders.set("Content-Type", "text/html; charset=utf-8");
+      outHeaders.delete("Content-Security-Policy");
+      outHeaders.delete("X-Content-Type-Options");
+    }
+    if (path === "/icon.svg" && upstreamResp.status === 200) {
+      outHeaders.set("Content-Type", "image/svg+xml");
+      outHeaders.delete("Content-Security-Policy");
+    }
     if (upstreamResp.status === 401) {
       outHeaders.set(
         "WWW-Authenticate",
