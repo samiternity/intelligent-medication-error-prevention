@@ -33,3 +33,7 @@ artifacts/kaggle_tmp/
 
 # Local SQLite fallback database
 data/*.db
+
+# Cloudflare Worker build artifacts
+cloudflare-mcp-proxy/node_modules/
+cloudflare-mcp-proxy/.cloudflare/

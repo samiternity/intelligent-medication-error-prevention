@@ -2523,37 +2523,77 @@ def _render_ai_connector_tab(
     connector_url = (
         public_url
         if public_url
-        else "https://edqnbuucdswebmhvpnbz.supabase.co/functions/v1/safemix-mcp"
+        else "https://safemix-mcp.iamsamihome.workers.dev/mcp"
     )
     st.markdown("#### Step 1 — Copy the SafeMix Connector URL")
     st.code(connector_url, language="text")
 
     st.markdown("#### Step 2 — Connect in Your AI App")
-    chosen_app = st.segmented_control(
-        "Choose AI App",
-        options=["Claude", "ChatGPT", "Gemini"],
-        default="Claude",
-        required=True,
-        key="ai_connector_app",
-        label_visibility="collapsed",
-    )
+    if st.session_state.get("ai_connector_app") not in ("Claude", "ChatGPT", "Gemini"):
+        st.session_state["ai_connector_app"] = "Claude"
 
-    app_icon_map = {
-        "Claude": (_CLAUDE_ICON_SVG, "Claude", "Custom Connectors"),
-        "ChatGPT": (_CHATGPT_ICON_SVG, "ChatGPT", "Apps & Connectors"),
-        "Gemini": (_GEMINI_ICON_SVG, "Gemini", "Connected Apps (MCP)"),
-    }
-    svg_src, app_label, app_sub = app_icon_map[chosen_app]
-    app_icon_img = _svg_img(svg_src, app_label, 24)
+    claude_b64 = base64.b64encode(_CLAUDE_ICON_SVG.encode("utf-8")).decode("ascii")
+    chatgpt_b64 = base64.b64encode(_CHATGPT_ICON_SVG.encode("utf-8")).decode("ascii")
+    gemini_b64 = base64.b64encode(_GEMINI_ICON_SVG.encode("utf-8")).decode("ascii")
     st.html(
         f"""
-        <div style="display:flex;align-items:center;gap:10px;margin:0.4rem 0 0.65rem 0;">
-          {app_icon_img}
-          <span style="font-weight:700;font-size:1.05rem;">{app_label}</span>
-          <span style="opacity:0.65;font-size:0.86rem;">· {app_sub}</span>
-        </div>
+        <style>
+          .st-key-app_tab_claude button::before,
+          .st-key-app_tab_chatgpt button::before,
+          .st-key-app_tab_gemini button::before {{
+            content: "";
+            display: inline-block;
+            width: 18px;
+            height: 18px;
+            margin-right: 8px;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+            vertical-align: middle;
+            flex-shrink: 0;
+          }}
+          .st-key-app_tab_claude button::before {{
+            background-image: url("data:image/svg+xml;base64,{claude_b64}");
+          }}
+          .st-key-app_tab_chatgpt button::before {{
+            background-image: url("data:image/svg+xml;base64,{chatgpt_b64}");
+          }}
+          .st-key-app_tab_gemini button::before {{
+            background-image: url("data:image/svg+xml;base64,{gemini_b64}");
+          }}
+        </style>
         """
     )
+
+    chosen_app = str(st.session_state["ai_connector_app"])
+    tab_c, tab_g, tab_m = st.columns(3, gap="small")
+    with tab_c:
+        if st.button(
+            "Claude",
+            key="app_tab_claude",
+            type="primary" if chosen_app == "Claude" else "secondary",
+            width="stretch",
+        ):
+            st.session_state["ai_connector_app"] = "Claude"
+            st.rerun()
+    with tab_g:
+        if st.button(
+            "ChatGPT",
+            key="app_tab_chatgpt",
+            type="primary" if chosen_app == "ChatGPT" else "secondary",
+            width="stretch",
+        ):
+            st.session_state["ai_connector_app"] = "ChatGPT"
+            st.rerun()
+    with tab_m:
+        if st.button(
+            "Gemini",
+            key="app_tab_gemini",
+            type="primary" if chosen_app == "Gemini" else "secondary",
+            width="stretch",
+        ):
+            st.session_state["ai_connector_app"] = "Gemini"
+            st.rerun()
 
     if chosen_app == "Claude":
         st.markdown(
@@ -2571,7 +2611,7 @@ def _render_ai_connector_tab(
         st.markdown(
             "1. Open **Gemini** and go to **Settings → Connected Apps → Connect to an MCP server**.\n"
             "2. Paste the **MCP Server URL** above and click **Next** (Gemini automatically reads the name **`safemix`**).\n"
-            "3. Approve access in the browser window, or expand **Additional settings** if using a manual Connect Key."
+            "3. Sign in and click **Approve** when the SafeMix authorization window opens."
         )
 
     st.divider()
